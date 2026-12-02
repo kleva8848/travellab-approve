@@ -1,6 +1,6 @@
 import { db, getSettings } from './http.js'
-import { isDue, layoutPost, slotKey, type DueRow } from './publish_plan.js'
-import { render, toHtml } from './render.js'
+import { isDue, kyivSlotMs, layoutPost, slotKey, type DueRow } from './publish_plan.js'
+import { render, toHtml, videoReady, type RenderedFile } from './render.js'
 
 // Автопублікація затверджених TG-постів у канал Іри (§27 #12). Кличе n8n «[TravelLab] Autopublish TG» кожні 5 хв.
 // Вмикається settings.autopublish_tg = "on" + settings.tg_channel_id (бот — адмін каналу). Без них нічого не робить.
@@ -42,28 +42,31 @@ async function updatePlan(id: string, base: Record<string, unknown>, extra: Reco
   return (r.data ?? []) as { id: string }[]
 }
 
-// Фото як фото (не файлом): у каналі читач бачить пост, а не вкладення. Підпис — на першому фото альбому
-async function sendPost(chatId: string, text: string, files: { name: string; buf: Buffer }[], sent: Sent) {
+// Фото як фото, відео як відео (не файлом): у каналі читач бачить пост, а не вкладення. Підпис — на першому елементі альбому
+async function sendPost(chatId: string, text: string, files: RenderedFile[], sent: Sent) {
   const lay = layoutPost(text, files.length)
-  const blob = (b: Buffer) => new Blob([new Uint8Array(b)], { type: 'image/jpeg' })
+  const blob = (x: RenderedFile) => new Blob([new Uint8Array(x.buf)], { type: x.video ? 'video/mp4' : 'image/jpeg' })
   if (files.length === 1) {
     const f = new FormData()
+    const x = files[0]
     f.append('chat_id', chatId)
-    f.append('photo', blob(files[0].buf), files[0].name)
+    f.append(x.video ? 'video' : 'photo', blob(x), x.name)
+    if (x.video) f.append('supports_streaming', 'true')
     if (lay.caption) {
       f.append('caption', toHtml(lay.caption))
       f.append('parse_mode', 'HTML')
     }
-    const m = await tgCall<{ message_id: number }>('sendPhoto', f)
+    const m = await tgCall<{ message_id: number }>(x.video ? 'sendVideo' : 'sendPhoto', f)
     sent.message_ids.push(m.message_id)
   } else if (files.length > 1) {
     const f = new FormData()
     f.append('chat_id', chatId)
-    f.append('media', JSON.stringify(files.map((_, i) => ({
-      type: 'photo', media: `attach://f${i}`,
+    f.append('media', JSON.stringify(files.map((x, i) => ({
+      type: x.video ? 'video' : 'photo', media: `attach://f${i}`,
+      ...(x.video ? { supports_streaming: true } : {}),
       ...(i === 0 && lay.caption ? { caption: toHtml(lay.caption), parse_mode: 'HTML' } : {}),
     }))))
-    files.forEach((x, i) => f.append(`f${i}`, blob(x.buf), x.name))
+    files.forEach((x, i) => f.append(`f${i}`, blob(x), x.name))
     const ms = await tgCall<{ message_id: number }[]>('sendMediaGroup', f)
     sent.message_ids.push(...ms.map((m) => m.message_id))
   }
@@ -152,11 +155,24 @@ export async function publishDue(opts: PublishOpts) {
     if (test) {
       try {
         const r = await render(p.id)
+        if (r.pending || r.failed) { errors.push({ id: p.id, test: true, error: r.failed ?? 'відео ще не готове' }); continue }
         const mode = await sendPost(target, r.text, r.files, sent)
         published.push({ id: p.id, test: true, mode, message_ids: sent.message_ids })
       } catch (e) {
         errors.push({ id: p.id, error: e instanceof Error ? e.message : String(e), sent: sent.message_ids.length })
       }
+      continue
+    }
+
+    // Відео в каруселі: рендер ще не готовий → пропускаємо прохід (замок не ставимо), наступні проходи повторять.
+    // Слот живе graceMin; на останньому проході попереджаємо Влада, бо пост інакше тихо стане «не вийшов»
+    const vp = await videoReady(p.id).catch((e) => ({ pending: 0, failed: e instanceof Error ? e.message : String(e) }))
+    if (vp.pending || vp.failed) {
+      const at = kyivSlotMs(p.scheduled_for, p.slot_time)
+      if (at !== null && at + graceMin * 60_000 - now < 6 * 60_000) {
+        await notifyAdmin(adminChat, `⚠️ Автопублікація: відео ще не готове\n${slot} · ${await titleOf(p).catch(() => 'пост')}\n${vp.failed ?? 'чекає воркер'}\n\nПост не вийде автоматично — виклади вручну або дочекайся відео.`)
+      }
+      errors.push({ id: p.id, slot, skipped: vp.failed ? 'video_failed' : 'video_pending', error: vp.failed })
       continue
     }
 

@@ -1,9 +1,10 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node'
 import { db, fail, requireUser } from '../server/http.js'
-import { insertOwnMedia, isUploadPath, uploadExists, uploadUrl } from '../server/media.js'
-import { cleanSpec, photoPreview, POST_WM, previewUrls, sendStory, sendToChat, type PhotoEdit, type PhotoSpec, type PostWm } from '../server/render.js'
+import { insertOwnMedia, insertOwnVideo, isUploadPath, uploadExists, uploadSize, uploadUrl } from '../server/media.js'
+import { cleanSpec, photoPreview, POST_WM, previewUrls, retryVideo, sendStory, sendToChat, type PhotoEdit, type PhotoSpec, type PostWm } from '../server/render.js'
 import { isStyle, resetPreset, savePreset } from '../server/presets.js'
 import { inquiryCounts, notifyN8n, openQuestions } from '../server/review.js'
+import { getSettings } from '../server/http.js'
 import { DATE_RE, kyivNow, scheduleIfNeeded, TIME_RE } from '../server/schedule.js'
 import { failSchema } from '../server/schema.js'
 import { photoTitles } from '../server/video.js'
@@ -13,7 +14,7 @@ const MAX_COMMENT = 2000
 const MAX_TEXT = 5000
 
 type Body = {
-  action?: 'approve' | 'comment' | 'restore' | 'unapprove' | 'swap_photo' | 'upload_url' | 'add_photo' | 'send_to_chat' | 'edit_text' | 'publish' | 'unpublish' | 'preview' | 'reschedule' | 'skip' | 'unskip' | 'unmiss' | 'golden' | 'photo_edit' | 'send_story' | 'answer_data' | 'inquiry' | 'watermark' | 'photo_preview' | 'photo_spec' | 'photo_ideas' | 'style_pref'
+  action?: 'approve' | 'comment' | 'restore' | 'unapprove' | 'swap_photo' | 'upload_url' | 'add_photo' | 'send_to_chat' | 'edit_text' | 'publish' | 'unpublish' | 'preview' | 'reschedule' | 'skip' | 'unskip' | 'unmiss' | 'golden' | 'photo_edit' | 'send_story' | 'answer_data' | 'inquiry' | 'watermark' | 'photo_preview' | 'photo_spec' | 'photo_ideas' | 'style_pref' | 'add_video' | 'remove_slide' | 'video_retry'
   id?: string
   expected_version_no?: number
   text?: string
@@ -23,7 +24,9 @@ type Body = {
   version_id?: string
   slide_idx?: number
   path?: string
-  items?: { path?: string; width?: number; height?: number }[]
+  items?: { path?: string; width?: number; height?: number; dur?: number; mime?: string; size?: number }[]
+  kind?: 'photo' | 'video'
+  ext?: string
   mode?: 'replace' | 'add'
   width?: number
   height?: number
@@ -107,7 +110,15 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     if (b.action === 'swap_photo') {
       const slide = Number(b.slide_idx)
       if (!Number.isInteger(slide) || slide < 0 || slide > 9) return void res.status(400).json({ error: 'bad slide_idx' })
-      const r = await db().rpc('tl_attach_photos', { p_plan_id: b.id, p_expected_version_no: expected, p_slide: slide })
+      // Слайд — відео → «Інше відео» (інший кліп цього готелю), інакше «Інша фотка»
+      const cur = await db().from('content_plan').select('current_version_id').eq('id', b.id).maybeSingle()
+      if (cur.error) throw cur.error
+      const ids = cur.data?.current_version_id ? await db().from('post_versions').select('media_ids').eq('id', cur.data.current_version_id).maybeSingle() : null
+      const mid = ((ids?.data?.media_ids as string[] | null) ?? [])[slide]
+      const isVideo = mid ? (await db().from('media').select('type').eq('media_id', mid).maybeSingle()).data?.type === 'video' : false
+      const r = isVideo
+        ? await db().rpc('tl_attach_video', { p_plan_id: b.id, p_expected_version_no: expected, p_slide: slide })
+        : await db().rpc('tl_attach_photos', { p_plan_id: b.id, p_expected_version_no: expected, p_slide: slide })
       if (r.error) {
         if (r.error.code === 'P0409' || /version_conflict/.test(r.error.message)) return void conflict()
         throw r.error
@@ -121,9 +132,31 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       return void res.json({ ok: true, ...(await previewUrls(b.id)) })
     }
 
+    // «Спробувати ще» під відео, яке не вдалось (prep або накладання тексту) — знову в чергу воркера
+    if (b.action === 'video_retry') {
+      const mid = String(b.media_id ?? '')
+      if (!mid) return void res.status(400).json({ error: 'bad media_id' })
+      return void res.json({ ok: true, retried: await retryVideo(b.id, mid) })
+    }
+
+    // Прибрати слайд (фото чи відео) → нова версія; останній слайд не прибирається
+    if (b.action === 'remove_slide') {
+      const slide = Number(b.slide_idx)
+      if (!Number.isInteger(slide) || slide < 0 || slide > 9) return void res.status(400).json({ error: 'bad slide_idx' })
+      const r = await db().rpc('tl_remove_slide', { p_plan_id: b.id, p_expected_version_no: expected, p_slide: slide })
+      if (r.error) {
+        if (r.error.code === 'P0409' || /version_conflict/.test(r.error.message)) return void conflict()
+        throw r.error
+      }
+      return void res.json({ ok: true, removed: Boolean(r.data && (r.data as { id?: string }).id) })
+    }
+
     // Готовий пост у чат бота: текст + фото з білою рамкою файлами — звідти Іра публікує
     if (b.action === 'send_to_chat') {
-      return void res.json({ ok: true, ...(await sendToChat(b.id, user.id)) })
+      const r = await sendToChat(b.id, user.id)
+      if (r.status === 'wait') return void res.json({ ok: false, wait: true })
+      if (r.status === 'failed') return void res.json({ ok: false, wait: false, error: r.error })
+      return void res.json({ ok: true, photos: r.photos, videos: r.videos, photo_text: r.photo_text })
     }
 
     // Сторіз 9:16 з поточного фото — файлом у чат бота
@@ -310,7 +343,53 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
 
     if (b.action === 'upload_url') {
+      if (b.kind === 'video') {
+        const ext = b.ext === 'mp4' ? 'mp4' : b.ext === 'mov' ? 'mov' : null
+        if (!ext) return void res.status(400).json({ error: 'лише .mov або .mp4' })
+        return void res.json({ ok: true, ...(await uploadUrl(b.id, ext)) })
+      }
       return void res.json({ ok: true, ...(await uploadUrl(b.id)) })
+    }
+
+    // Своє відео (одне за раз): файл уже в Storage → media (queued) → ОДНА нова версія, як add_photo. Воркер на VPS нормалізує кліп.
+    // Межі (3–15 с, ≤50 МБ) перевіряємо тут ще раз — апка могла помилитись, а воркер платить за кожну хвилину
+    if (b.action === 'add_video') {
+      const i = (Array.isArray(b.items) ? b.items : [])[0]
+      if (!i || !isUploadPath(String(b.id), String(i.path ?? ''), true)) return void res.status(400).json({ error: 'bad path' })
+      const cfg = await getSettings(['carousel_video_min_sec', 'carousel_video_max_sec', 'carousel_video_max_mb'])
+      const num = (v: unknown, d: number) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : d)
+      const minSec = num(cfg.carousel_video_min_sec, 3), maxSec = num(cfg.carousel_video_max_sec, 15), maxMb = num(cfg.carousel_video_max_mb, 50)
+      const dur = Number(i.dur)
+      if (!Number.isFinite(dur) || dur < minSec) return void res.status(400).json({ error: `Відео коротше ${minSec} с — Instagram такі не приймає` })
+      if (dur > maxSec + 0.5) return void res.status(400).json({ error: `Відео довше ${maxSec} с — обріж у «Фото» на телефоні` })
+      const real = await uploadSize(String(i.path))
+      if (real === null || real <= 0) return void res.status(400).json({ error: 'файл не завантажився' })
+      if (real > maxMb * 1024 * 1024) return void res.status(400).json({ error: `Файл більший за ${maxMb} МБ — обріж відео або знімай 1080p` })
+      const p = await db().from('content_plan').select('hotel_id, review_status, version_no, current_version_id, published_at').eq('id', b.id).maybeSingle()
+      if (p.error) throw p.error
+      if (!p.data || p.data.version_no !== expected || p.data.published_at || p.data.review_status === 'regenerating') return void conflict()
+      const v = p.data.current_version_id
+        ? await db().from('post_versions').select('media_ids').eq('id', p.data.current_version_id).maybeSingle()
+        : { data: { media_ids: [] as string[] }, error: null }
+      if (v.error) throw v.error
+      const ids = [...((v.data?.media_ids as string[] | undefined) ?? [])]
+      const slide = Number(b.slide_idx)
+      const replace = b.mode === 'replace' && Number.isInteger(slide) && slide >= 0 && slide < ids.length
+      if (!replace && ids.length >= 10) return void res.status(400).json({ error: 'У каруселі вже 10 слайдів — максимум' })
+      const dim = (x: unknown) => (Number.isInteger(x) && (x as number) > 0 && (x as number) < 20000 ? (x as number) : null)
+      const mime = i.mime === 'video/mp4' ? 'video/mp4' : 'video/quicktime'
+      const mid = await insertOwnVideo({ hotel_id: p.data.hotel_id, src_path: String(i.path), dur, width: dim(i.width), height: dim(i.height), mime, size: real })
+      if (replace) ids[slide] = mid
+      else ids.push(mid)
+      const r = await db().rpc('tl_add_version', {
+        p_content_plan_id: b.id, p_text: null, p_trigger: 'own_photo', p_expected_version_no: expected,
+        p_media_ids: ids.slice(0, 10), p_prompt_version: 'own-video', p_review_status: p.data.review_status,
+      })
+      if (r.error) {
+        if (r.error.code === 'P0409' || /version_conflict/.test(r.error.message)) return void conflict()
+        throw r.error
+      }
+      return void res.json({ ok: true, media_ids: [mid], added: 1 })
     }
 
     // Одне фото (path) або кілька за раз (items) — завжди ОДНА нова версія. Текст і статус поста не чіпаємо:

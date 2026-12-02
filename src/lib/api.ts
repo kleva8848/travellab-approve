@@ -111,7 +111,15 @@ export type RenderParams = {
 
 export type Comment = { id: string; version_id: string | null; target: 'text' | 'photo'; body: string; status: string; created_at: string }
 
-export type MediaView = { media_id: string; url: string | null; description: string | null; width: number | null; height: number | null }
+export type MediaView = {
+  media_id: string; url: string | null; description: string | null; width: number | null; height: number | null
+  // відео-слайд: url — готовий mp4 (лише коли proc_status = ready), poster_url — кадр
+  type?: 'photo' | 'video'; poster_url?: string | null; proc_status?: string | null; proc_error?: string | null; dur?: number | null
+}
+// Стан слайда з preview: для відео — «Готую відео…» (preparing) / «Накладаю текст…» (rendering) / ready / error
+export type PreviewSlide =
+  | { kind: 'photo'; url: string | null }
+  | { kind: 'video'; media_id: string; state: 'preparing' | 'rendering' | 'ready' | 'error'; poster_url: string | null; url: string | null; dur: number | null; error: string | null }
 
 // «Бракує даних»: питання агента, на які чекаємо відповідь Іри
 export type Question = { id: string; field: string | null; question: string; why_needed: string | null }
@@ -133,9 +141,9 @@ export type PostDetail = {
 
 export type CommentInput = { text: string; photo: string; chips_text: string[]; chips_photo: string[] }
 
-export type PhotoItem = { path: string; width: number; height: number; preview?: string }
-type ActionExtra = { items?: PhotoItem[]; reason?: string; answers?: { id: string; answer: string }[]; version_id?: string; slide_idx?: number; path?: string; mode?: 'replace' | 'add'; width?: number; height?: number; preview?: string; date?: string; time?: string; on?: boolean; media_id?: string; edit?: { [K in keyof PhotoEdit]?: PhotoEdit[K] | null }; wm?: PostWm; spec?: PhotoSpec | null; style?: StyleKey }
-type ActionResult = { ok: true; added?: number; inquiries?: number; queued?: boolean; remaining?: number; swapped?: boolean; path?: string; signed_url?: string; media_id?: string; photos?: number; photo_text?: string | null; version_no?: number; urls?: (string | null)[]; plan?: { scheduled_for?: string | null; slot_time?: string | null } }
+export type PhotoItem = { path: string; width: number; height: number; preview?: string; dur?: number; mime?: string; size?: number }
+type ActionExtra = { items?: PhotoItem[]; reason?: string; answers?: { id: string; answer: string }[]; version_id?: string; slide_idx?: number; path?: string; mode?: 'replace' | 'add'; width?: number; height?: number; preview?: string; date?: string; time?: string; on?: boolean; media_id?: string; edit?: { [K in keyof PhotoEdit]?: PhotoEdit[K] | null }; wm?: PostWm; spec?: PhotoSpec | null; style?: StyleKey; kind?: 'photo' | 'video'; ext?: 'mov' | 'mp4' }
+type ActionResult = { ok: boolean; wait?: boolean; error?: string; videos?: number; removed?: boolean; retried?: boolean; slides?: PreviewSlide[]; added?: number; inquiries?: number; queued?: boolean; remaining?: number; swapped?: boolean; path?: string; signed_url?: string; media_id?: string; photos?: number; photo_text?: string | null; version_no?: number; urls?: (string | null)[]; plan?: { scheduled_for?: string | null; slot_time?: string | null } }
 
 // «🎙 Розповісти історію»: посилання в бот, підказка тижня, скільки історій у черзі
 export type StoryInfo = { link: string; hint: string; queued: number }
@@ -172,7 +180,7 @@ export async function getPost(id: string): Promise<PostDetail> {
 export async function reviewAction(
   id: string,
   expected_version_no: number,
-  action: 'approve' | 'unapprove' | 'comment' | 'restore' | 'swap_photo' | 'upload_url' | 'add_photo' | 'send_to_chat' | 'edit_text' | 'publish' | 'unpublish' | 'preview' | 'reschedule' | 'skip' | 'unskip' | 'unmiss' | 'golden' | 'photo_edit' | 'send_story' | 'answer_data' | 'inquiry' | 'watermark' | 'photo_spec',
+  action: 'approve' | 'unapprove' | 'comment' | 'restore' | 'swap_photo' | 'upload_url' | 'add_photo' | 'send_to_chat' | 'edit_text' | 'publish' | 'unpublish' | 'preview' | 'reschedule' | 'skip' | 'unskip' | 'unmiss' | 'golden' | 'photo_edit' | 'send_story' | 'answer_data' | 'inquiry' | 'watermark' | 'photo_spec' | 'add_video' | 'remove_slide' | 'video_retry',
   extra: Partial<CommentInput> & ActionExtra = {},
 ): Promise<ActionResult> {
   if (isDemo) {
@@ -634,7 +642,17 @@ const demo = (() => {
       }
       if (action === 'publish') { p.plan.review_status = 'published'; p.plan.published_at = new Date().toISOString() }
       if (action === 'unpublish') { p.plan.review_status = 'approved'; p.plan.published_at = null }
-      if (action === 'preview') return { ok: true as const, version_no: p.plan.version_no, urls: [] }
+      if (action === 'preview') return { ok: true as const, version_no: p.plan.version_no, urls: [], slides: [] }
+      if (action === 'add_video' || action === 'video_retry') return { ok: true as const, added: 1 }
+      if (action === 'remove_slide') {
+        const prev = p.versions.at(-1)!
+        const ids = prev.media_ids.filter((_, k) => k !== extra.slide_idx)
+        if (!ids.length) return { ok: true as const, removed: false }
+        const n = p.versions.length + 1
+        p.versions.push({ ...prev, id: `${id}-v${n}`, version_no: n, image_v: prev.image_v + 1, trigger: 'photo_edit', comment_id: null, media_ids: ids })
+        Object.assign(p.plan, { version_no: n, current_version_id: `${id}-v${n}` })
+        return { ok: true as const, removed: true }
+      }
       if (action === 'send_story') return { ok: true as const, photos: 1 }
       if (action === 'send_to_chat') return { ok: true as const, photos: p.versions.at(-1)?.media_ids.length ?? 0 }
       if (action === 'add_photo') {

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ApiError, getPost, hotelAction, reviewAction, type PhotoEdit, type PostDetail, type PostWm, type Version } from '../lib/api'
+import { ApiError, getPost, hotelAction, reviewAction, type PhotoEdit, type PostDetail, type PostWm, type PreviewSlide, type Version } from '../lib/api'
+import { probeClip, putClip } from '../lib/clip'
 import { prepareAll, uploadSequential, type PreparedPhoto } from '../lib/image'
 import type { PhotoSpec, StyleKey } from '../lib/photoSpec'
 import { diffWords, renderDiff, renderPost } from '../lib/text'
@@ -63,13 +64,16 @@ export function PostScreen({ id, index, total, doneIds, order, onBack, onNext, o
   const [toast, setToast] = useState('')
   const [slide, setSlide] = useState(0)
   const fileRef = useRef<HTMLInputElement>(null)
+  const videoRef = useRef<HTMLInputElement>(null)
   const [own, setOwn] = useState<PreparedPhoto[]>([])
   const [progress, setProgress] = useState('')
   const [ownMode, setOwnMode] = useState<'replace' | 'add'>('add')
   const [uploading, setUploading] = useState(false)
   const [draft, setDraft] = useState<string | null>(null)
   // Готовий вигляд фото поточної версії (рамка + обробка + текст) — рендерить сервер
-  const [ready, setReady] = useState<{ version: string; key: string; urls: (string | null)[] } | null>(null)
+  const [ready, setReady] = useState<{ version: string; key: string; urls: (string | null)[]; slides: PreviewSlide[] } | null>(null)
+  // Опитування готовності відео (кожні 5 с, максимум ~4 хв): далі «онови пізніше»
+  const [pollGaveUp, setPollGaveUp] = useState(false)
   const [rendering, setRendering] = useState(false)
   // Редактор тексту на фото (сет 5): повноекранний лист для одного фото
   const [editor, setEditor] = useState<{ mid: string; slide: number } | null>(null)
@@ -131,13 +135,33 @@ export function PostScreen({ id, index, total, doneIds, order, onBack, onNext, o
     let alive = true
     setRendering(true)
     reviewAction(post.plan.id, post.plan.version_no, 'preview')
-      .then((r) => { if (alive) setReady({ version: curId, key: curKey, urls: r.urls ?? [] }) })
+      .then((r) => { if (alive) { setReady({ version: curId, key: curKey, urls: r.urls ?? [], slides: r.slides ?? [] }); setPollGaveUp(false) } })
       .catch(() => { if (alive) setReady(null) }) // не вийшло — лишається сире фото, «Надіслати в чат» все одно оброблить
       .finally(() => { if (alive) setRendering(false) })
     return () => { alive = false }
     // лише коли змінилась версія (нове фото / текст)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [curId, curPhotos])
+
+  // Відео ще готується (prep на воркері → накладання тексту) — тихо питаємо preview, поки не буде готово
+  const videoWaiting = Boolean(ready && ready.version === curId && ready.slides.some((x) => x.kind === 'video' && (x.state === 'preparing' || x.state === 'rendering')))
+  const planId = post?.plan.id
+  const planVer = post?.plan.version_no
+  useEffect(() => {
+    if (!videoWaiting || !planId || !curId || planVer === undefined) return
+    let tries = 0
+    let busyNow = false
+    const t = setInterval(() => {
+      if (busyNow) return
+      if (++tries > 48) { clearInterval(t); setPollGaveUp(true); return }
+      busyNow = true
+      reviewAction(planId, planVer, 'preview')
+        .then((r) => setReady((old) => (old && old.version === curId ? { ...old, urls: r.urls ?? old.urls, slides: r.slides ?? old.slides } : old)))
+        .catch(() => null)
+        .finally(() => { busyNow = false })
+    }, POLL_MS)
+    return () => clearInterval(t)
+  }, [videoWaiting, planId, planVer, curId])
 
   if (error && !post) return <Center><p style={{ color: 'var(--hint)' }}>Не вдалося завантажити пост. {error}</p><button className="btn sec mt-4" onClick={() => void load()}>Спробувати ще</button></Center>
   if (!post) return <Center><Spinner /></Center>
@@ -146,7 +170,7 @@ export function PostScreen({ id, index, total, doneIds, order, onBack, onNext, o
   const status = post.plan.review_status
   const questions = status === 'published' || status === 'approved' ? [] : post.questions ?? []
 
-  const act = async (action: 'approve' | 'unapprove' | 'comment' | 'restore' | 'swap_photo' | 'upload_url' | 'add_photo' | 'send_to_chat' | 'edit_text' | 'publish' | 'unpublish' | 'reschedule' | 'skip' | 'unskip' | 'golden' | 'photo_edit' | 'send_story' | 'answer_data' | 'watermark' | 'photo_spec', extra = {}) => {
+  const act = async (action: 'approve' | 'unapprove' | 'comment' | 'restore' | 'swap_photo' | 'upload_url' | 'add_photo' | 'send_to_chat' | 'edit_text' | 'publish' | 'unpublish' | 'reschedule' | 'skip' | 'unskip' | 'golden' | 'photo_edit' | 'send_story' | 'answer_data' | 'watermark' | 'photo_spec' | 'add_video' | 'remove_slide' | 'video_retry', extra = {}) => {
     setBusy(true)
     try {
       const r = await reviewAction(post.plan.id, post.plan.version_no, action, extra)
@@ -222,8 +246,59 @@ export function PostScreen({ id, index, total, doneIds, order, onBack, onNext, o
     const r = await act('swap_photo', { slide_idx: slide })
     if (!r) return
     haptic('success')
-    setToast(r.swapped ? 'Поставила інше фото' : 'Інших фото цього готелю поки немає')
+    const video = post.media[cur.media_ids?.[slide] ?? '']?.type === 'video'
+    setToast(r.swapped ? (video ? 'Поставила інше відео' : 'Поставила інше фото') : video ? 'Інших відео цього готелю поки немає' : 'Інших фото цього готелю поки немає')
     await load()
+  }
+
+  // Своє відео: перевірка 3–15 с і 50 МБ в апці (сервер перевірить ще раз) → файл у Storage → ОДНА нова версія → воркер готує кліп
+  const pickVideo = async (list: FileList | null) => {
+    const file = list?.[0]
+    if (!file) return
+    if ((shown.media_ids ?? []).length >= 10) return setToast('У каруселі вже 10 слайдів — максимум')
+    setUploading(true)
+    try {
+      setProgress('Перевіряю відео…')
+      const clip = await probeClip(file)
+      URL.revokeObjectURL(clip.preview)
+      const u = await reviewAction(post.plan.id, post.plan.version_no, 'upload_url', { kind: 'video', ext: clip.ext })
+      if (!isDemo) await putClip(u.signed_url ?? '', file, (pct) => setProgress(`Завантажую відео ${pct}%`))
+      setProgress('Додаю в пост…')
+      const r = await act('add_video', { items: [{ path: u.path ?? '', dur: clip.dur, width: clip.width, height: clip.height, mime: clip.mime, size: file.size }], mode: 'add' })
+      if (!r) return
+      haptic('success')
+      setToast('Відео додано — готую, зазвичай 1–2 хвилини')
+      setSlide((shown.media_ids ?? []).length)
+      await load()
+      onChanged()
+    } catch (e) {
+      haptic('error')
+      setToast(e instanceof Error ? e.message : 'Відео не завантажилось')
+    } finally {
+      setProgress('')
+      setUploading(false)
+    }
+  }
+
+  // ✕ на слайді: прибрати фото чи відео з каруселі (нова версія, текст той самий)
+  const removeSlide = async (i: number) => {
+    if (!(await confirmAction(`Прибрати слайд ${i + 1} з каруселі?`))) return
+    const r = await act('remove_slide', { slide_idx: i })
+    if (!r) return
+    haptic('success')
+    setToast(r.removed ? 'Слайд прибрала' : 'Останній слайд прибрати не можна — спершу додай інший')
+    setSlide((s) => Math.max(0, Math.min(s, (shown.media_ids ?? []).length - 2)))
+    await load()
+    onChanged()
+  }
+
+  const retryVideo = async (mid: string) => {
+    const r = await act('video_retry', { media_id: mid })
+    if (!r) return
+    setToast(r.retried ? 'Пробую ще раз…' : 'Це відео вже в роботі')
+    const p = await reviewAction(post.plan.id, post.plan.version_no, 'preview').catch(() => null)
+    if (p) setReady({ version: cur.id, key: (cur.media_ids ?? []).join(','), urls: p.urls ?? [], slides: p.slides ?? [] })
+    setPollGaveUp(false)
   }
 
   // Можна обрати кілька фото одразу (до 10 у каруселі разом із вже доданими)
@@ -308,9 +383,15 @@ export function PostScreen({ id, index, total, doneIds, order, onBack, onNext, o
   const sendToChat = async () => {
     const r = await act('send_to_chat')
     if (!r) return
+    if (!r.ok) {
+      haptic('error')
+      setToast(r.wait ? 'Відео ще готується — спробуй за хвилину' : r.error ?? 'Не вдалося надіслати')
+      return
+    }
     haptic('success')
     const onPhoto = r.photo_text ? ` · на фото: «${r.photo_text}»` : ''
-    setToast(r.photos ? `Надіслала в чат: текст і ${r.photos} фото${onPhoto}` : 'Надіслала текст у чат')
+    const media = [r.photos ? `${r.photos} фото` : '', r.videos ? `${r.videos} відео` : ''].filter(Boolean).join(' і ')
+    setToast(media ? `Надіслала в чат: текст і ${media}${onPhoto}` : 'Надіслала текст у чат')
   }
 
   const sendStory = async () => {
@@ -370,6 +451,10 @@ export function PostScreen({ id, index, total, doneIds, order, onBack, onNext, o
 
   // Фото, яке Іра зараз бачить у каруселі, і правки до нього
   const curMid = cur.media_ids?.[slide]
+  const curVideo = Boolean(curMid && post.media[curMid]?.type === 'video')
+  // Відео ще не готове (prep / рендер) або не вдалось — правок тексту на ньому поки нема
+  const curVs = ready && ready.version === cur.id ? ready.slides[slide] : undefined
+  const curVideoReady = !curVideo || (curVs?.kind === 'video' && curVs.state === 'ready')
   const curEdit: PhotoEdit = (curMid && cur.render_params?.photo_edits?.[curMid]) || {}
   // Текст Іри з редактора на цьому фото — тоді «Текст вгору / вниз» не потрібні (текст стоїть, де вона поставила)
   const curSpec = (curMid && cur.render_params?.photo_spec?.[curMid]) || null
@@ -502,11 +587,14 @@ export function PostScreen({ id, index, total, doneIds, order, onBack, onNext, o
 
             {(shown.media_ids ?? []).length > 0 ? (
               <div className="mb-3">
-                <Carousel key={shown.id} ids={shown.media_ids} media={post.media} onSlide={setSlide} start={view === 'new' ? slide : 0} ready={ready && (ready.version === shown.id || ready.key === (shown.media_ids ?? []).join(',')) ? ready.urls : undefined} />
+                <Carousel key={shown.id} ids={shown.media_ids} media={post.media} onSlide={setSlide} start={view === 'new' ? slide : 0} ready={ready && (ready.version === shown.id || ready.key === (shown.media_ids ?? []).join(',')) ? ready.urls : undefined}
+                  slides={ready && (ready.version === shown.id || ready.key === (shown.media_ids ?? []).join(',')) ? ready.slides : undefined}
+                  onRemove={view === 'new' && !published && !busy && !uploading ? (i) => void removeSlide(i) : undefined} onRetry={(mid) => void retryVideo(mid)} />
+                {pollGaveUp && <div className="mt-1.5 text-[13px]" style={{ color: 'var(--hint)' }}>Відео готується довше, ніж зазвичай — онови сторінку трохи згодом.</div>}
                 {rendering && shown.id === cur.id && !(ready && ready.version === cur.id) && (
                   <div className="mt-1.5 text-[13px]" style={{ color: 'var(--hint)' }}>Готую фото: рамка, обробка, текст…</div>
                 )}
-                {view === 'new' && !published && curMid && (
+                {view === 'new' && !published && curMid && curVideoReady && (
                   <>
                     <div className="qchips">
                       {curEdit.text === 'off'
@@ -518,10 +606,12 @@ export function PostScreen({ id, index, total, doneIds, order, onBack, onNext, o
                           {z === 'top' ? 'Текст вгору' : 'Текст вниз'}
                         </button>
                       ))}
-                      <button className={curEdit.look === 'none' ? 'on' : ''} disabled={busy}
-                        onClick={() => void editPhoto({ look: curEdit.look === 'none' ? null : 'none' }, curEdit.look === 'none' ? 'Обробку повернула' : 'Без обробки — кольори як в оригіналі')}>
-                        Без обробки
-                      </button>
+                      {!curVideo && (
+                        <button className={curEdit.look === 'none' ? 'on' : ''} disabled={busy}
+                          onClick={() => void editPhoto({ look: curEdit.look === 'none' ? null : 'none' }, curEdit.look === 'none' ? 'Обробку повернула' : 'Без обробки — кольори як в оригіналі')}>
+                          Без обробки
+                        </button>
+                      )}
                       <button className={curEdit.crop ? 'on' : ''} disabled={busy} onClick={nextCrop}>
                         Інший кроп{curEdit.crop ? ` · ${CROP_NAME[curEdit.crop]}` : ''}
                       </button>
@@ -539,12 +629,17 @@ export function PostScreen({ id, index, total, doneIds, order, onBack, onNext, o
                   <div className="mt-2.5 flex gap-2">
                     {!approved && (
                       <button className="btn sec" style={{ height: 40, fontSize: 14 }} disabled={busy || uploading} onClick={() => void swapPhoto()}>
-                        Інша фотка{shown.media_ids.length > 1 ? ` (${slide + 1})` : ''}
+                        {curVideo ? 'Інше відео' : 'Інша фотка'}{shown.media_ids.length > 1 ? ` (${slide + 1})` : ''}
                       </button>
                     )}
                     <button className="btn sec" style={{ height: 40, fontSize: 14 }} disabled={busy || uploading || !!progress} onClick={() => fileRef.current?.click()}>
-                      {progress || '+ Свої фото'}
+                      {progress && !uploading ? progress : '+ Свої фото'}
                     </button>
+                    {post.plan.slot_type?.includes('carousel') && (
+                      <button className="btn sec" style={{ height: 40, fontSize: 14 }} disabled={busy || uploading || !!progress} onClick={() => videoRef.current?.click()}>
+                        {uploading && progress ? progress : '+ Своє відео'}
+                      </button>
+                    )}
                   </div>
                 )}
               </div>
@@ -565,6 +660,7 @@ export function PostScreen({ id, index, total, doneIds, order, onBack, onNext, o
             ) : null}
 
             <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={(e) => { void pickOwn(e.target.files); e.target.value = '' }} />
+            <input ref={videoRef} type="file" accept="video/*" hidden onChange={(e) => { void pickVideo(e.target.files); e.target.value = '' }} />
             {own.length > 0 && (
               <div className="card mb-3">
                 <div className="mb-2 font-semibold">{own.length > 1 ? `Твої фото · ${own.length}` : 'Твоє фото'}</div>
@@ -644,14 +740,14 @@ export function PostScreen({ id, index, total, doneIds, order, onBack, onNext, o
                 <b>{published ? 'Викладено' : 'Готово до публікації'}</b>
                 <div className="mt-1 mb-3 text-[13px] leading-snug" style={{ color: 'var(--hint)' }}>
                   {(cur.media_ids ?? []).length
-                    ? `Надішлю в чат текст і фото файлами — з білою рамкою${post.plan.platform === 'telegram' ? '' : ', під формат 4:5'}. Звідти зберігаєш у галерею і публікуєш.`
+                    ? `Надішлю в чат текст і фото${(cur.media_ids ?? []).some((m) => post.media[m]?.type === 'video') ? ' та відео' : ''} файлами — з білою рамкою${post.plan.platform === 'telegram' ? '' : ', під формат 4:5'}. Звідти зберігаєш у галерею і публікуєш.`
                     : 'Надішлю текст у чат — звідти копіюєш і публікуєш.'}
                 </div>
                 <div className="flex gap-2">
                   <button className="btn sec" style={{ height: 42, fontSize: 14 }} onClick={() => void copyText()}>Копіювати текст</button>
                   <button className="btn" style={{ height: 42, fontSize: 14 }} disabled={busy} onClick={() => void sendToChat()}>{busy ? 'Готую…' : 'Надіслати в чат'}</button>
                 </div>
-                {(cur.media_ids ?? []).length > 0 && (
+                {(cur.media_ids ?? []).length > 0 && !curVideo && (
                   <button className="btn sec mt-2" style={{ height: 40, fontSize: 14 }} disabled={busy} onClick={() => void sendStory()}>
                     Сторіз 9:16 у чат{(cur.media_ids ?? []).length > 1 ? ` · фото ${slide + 1}` : ''}
                   </button>

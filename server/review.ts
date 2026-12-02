@@ -195,16 +195,29 @@ async function autoAttachPhotos(plan: PlanRow): Promise<boolean> {
   return !r.error && Boolean(r.data && (r.data as { id?: string }).id)
 }
 
+// Авто-відео (SQL 028): після авто-фото — 1 відео другим слайдом, лише з кліпів цього готелю. «Один раз» гарантує сама функція:
+// не додає, якщо відео вже було в будь-якій версії поста (Іра прибрала → не повертається), якщо carousel_auto_video = off,
+// якщо пост не карусель або в готелю нема кліпів. До міграції 028 функції нема — тоді просто без відео
+async function autoAttachVideo(plan: PlanRow): Promise<boolean> {
+  if (!plan.hotel_id || !plan.current_version_id || !PHOTO_STATUSES.has(plan.review_status)) return false
+  const v = await db().from('post_versions').select('media_ids').eq('id', plan.current_version_id).maybeSingle()
+  if (v.error || !(v.data?.media_ids ?? []).length) return false
+  const r = await db().rpc('tl_attach_video', { p_plan_id: plan.id, p_expected_version_no: plan.version_no })
+  return !r.error && Boolean(r.data && (r.data as { id?: string }).id)
+}
+
 export async function loadPost(id: string) {
   const first = await db().from('content_plan').select(PLAN_COLS).eq('id', id).maybeSingle()
   if (first.error) throw first.error
   if (!first.data) return null
   let plan = first.data as PlanRow
-  if (await autoAttachPhotos(plan)) {
+  const reread = async () => {
     const again = await db().from('content_plan').select(PLAN_COLS).eq('id', id).maybeSingle()
     if (again.error) throw again.error
     plan = again.data as PlanRow
   }
+  if (await autoAttachPhotos(plan)) await reread()
+  if (await autoAttachVideo(plan)) await reread()
   const [v, c, names] = await Promise.all([
     db().from('post_versions').select('*').eq('content_plan_id', id).order('version_no', { ascending: true }),
     db().from('review_comments').select('id, version_id, target, body, chips, source, status, created_at').eq('content_plan_id', id).order('created_at', { ascending: true }),
