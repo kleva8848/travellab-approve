@@ -157,7 +157,7 @@ async function focusX(img: Buffer, w: number, h: number, half: 'top' | 'bottom')
 
 // Кладе знак у кут, протилежний тексту (текст угорі → знак унизу і навпаки), з легкою тінню.
 // inset — зона інтерфейсу згори/знизу (сторіз), pad — біла рамка
-export async function addWatermark(img: Buffer, k: WmKind, textZone: 'top' | 'bottom' | null, pad: number, inset = 0): Promise<Buffer> {
+export async function addWatermark(img: Buffer, k: WmKind, textZone: 'top' | 'bottom' | null, pad: number, inset = 0, layerOnly = false): Promise<Buffer> {
   const meta = await sharp(img).metadata()
   const w = meta.width ?? 0
   const h = meta.height ?? 0
@@ -229,5 +229,7 @@ export async function addWatermark(img: Buffer, k: WmKind, textZone: 'top' | 'bo
     layers.push({ input: shadow, left: Math.max(0, best.x - e), top: Math.max(0, best.y - e + 1) })
   }
   layers.push({ input: markPng, left: best.x, top: best.y })
-  return sharp(img).composite(layers).png().toBuffer()
+  // layerOnly (відео-слайд): лише шар знака на прозорому полотні — місце й колір вирахувані по готовому кадру
+  const canvas = layerOnly ? sharp({ create: { width: w, height: h, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } } }) : sharp(img)
+  return canvas.composite(layers).png().toBuffer()
 }

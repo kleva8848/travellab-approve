@@ -51,7 +51,7 @@ export type Band = { y0: number; y1: number }
 // З band: під текстом вуаль на повну силу, а сила — від яскравості фото саме під текстом (біла піна / пісок / небо
 // під кремовим текстом → темніше, до 70%); далі м'яко сходить до центру кадру
 // tone: false — «без обробки»: кольори й яскравість як в оригіналі, лишається лише вуаль під текстом (щоб читався)
-export function softVeil(rgb: Buffer, w: number, h: number, zone?: Zone | null, strength = 0.42, frac = 0.36, band?: Band | null, tone = true, adj: { veil?: 'more' | 'less'; bright?: 'up' | 'down'; free?: { strength: number | null } } = {}): Buffer {
+export function softVeil(rgb: Buffer, w: number, h: number, zone?: Zone | null, strength = 0.42, frac = 0.36, band?: Band | null, tone = true, adj: { veil?: 'more' | 'less'; bright?: 'up' | 'down'; free?: { strength: number | null } } = {}, rowsOut?: Float32Array): Buffer {
   const px = w * h
   const y = new Float32Array(px)
   for (let i = 0; i < px; i++) y[i] = lum(rgb[i * 3] / 255, rgb[i * 3 + 1] / 255, rgb[i * 3 + 2] / 255)
@@ -104,6 +104,7 @@ export function softVeil(rgb: Buffer, w: number, h: number, zone?: Zone | null, 
   const out = Buffer.alloc(px * 3)
   for (let row = 0; row < h; row++) {
     const m = zone ? weight(row) * strength : 0
+    if (rowsOut) rowsOut[row] = m // сила вуалі по рядках — для відео-слайда (вуаль окремим шаром)
     for (let col = 0; col < w; col++) {
       const i = row * w + col
       const yi = y[i]
