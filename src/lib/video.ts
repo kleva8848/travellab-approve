@@ -68,6 +68,8 @@ export type VideoDraft = {
   // готове відео з текстом (SQL 019, воркер final_worker.py): є — «готово ✓», бот надіслав у чат (sent_at)
   final?: { rendered_at: string | null; sent_at: string | null } | null
   render_error?: string | null
+  // чому агент обрав саме ці кадри (video_agent.py → video_drafts.auto.why): для рілсу — які слова затвердженого тексту вони ілюструють
+  why?: string | null
   // перемонтаж кадрів (SQL 020): queued / running — монтую, текст не правиться; done — note: що сталось з текстами; error — чому ні
   remount?: { state: RemountState; kind: RemountKind; note: string[]; error: string | null } | null
   // звук (сет 6, montage-test/music.py): музика з бібліотеки Mixkit і голос Іри з бота; voice_link — бот чекає голосове саме до цього відео

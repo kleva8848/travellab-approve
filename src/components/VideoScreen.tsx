@@ -447,6 +447,13 @@ function Editor({ initial, onBack }: { initial: VideoDraft; onBack: () => void }
           </>
         )}
 
+        {d.why && (
+          <div className="card mt-3">
+            <b className="block text-[14.5px]">Чому ці кадри</b>
+            <span className="mt-1 block text-[13.5px]" style={{ color: 'var(--hint)' }}>{d.why}</span>
+          </div>
+        )}
+
         {hasCaption && (
           <div className="card mt-3">
             <b className="block text-[14.5px]">Підпис до поста</b>

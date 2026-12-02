@@ -29,7 +29,7 @@ type DraftRow = {
   remount: Remount | null
   montage: Montage | null
   // публікація (сет 7, SQL 022, server/video_publish.ts)
-  caption: string | null; nomusic_path: string | null; delivered_at: string | null; published_at: string | null
+  caption: string | null; auto?: { why?: string } | null; nomusic_path: string | null; delivered_at: string | null; published_at: string | null
   published_ref: { via?: string; posted_via?: string } | null
   // окрема обкладинка (SQL 025): що намальовано + чисті кадри-кандидати (montage-test/cover.py)
   cover_spec: CoverSpec | null; cover_cands: CoverCand[] | null
@@ -48,7 +48,7 @@ export type CoverBg = { kind: 'frame'; t: number } | { kind: 'media'; media_id: 
 export type CoverSpec = { bg: CoverBg; kicker: string; title: string; y: number; wm: Plan['wm']; font?: 'cormorant' | 'tenor'; cap?: 'hand' | null }
 type CoverCand = { path: string; t: number; sharp?: number }
 
-const COLS = 'id, name, format, platform, place, hotel_id, dur, web_path, poster_path, shots, plan, status, scheduled_for, updated_at, final_path, cover_path, rendered_at, render_error, sent_at, remount, montage, caption, nomusic_path, delivered_at, published_at, published_ref, cover_spec, cover_cands'
+const COLS = 'id, name, format, platform, place, hotel_id, dur, web_path, poster_path, shots, plan, status, scheduled_for, updated_at, final_path, cover_path, rendered_at, render_error, sent_at, remount, montage, caption, auto, nomusic_path, delivered_at, published_at, published_ref, cover_spec, cover_cands'
 
 // Фінал (SQL 019, montage-test/final_worker.py) застарів після будь-якої правки / зміни статусу → воркер рендерить заново
 // (і надіслане Ірі в чат для Instagram — нове відео прийде ще раз; SQL 022)
@@ -96,7 +96,7 @@ function view(d: DraftRow, urls: Map<string, string>, channel: boolean) {
     voice: d.montage?.voice ? { dur: Number(d.montage.voice.dur) } : null,
     // публікація: dest — куди в слот (channel — TG-канал автоматом, chat — Ірі в чат «виклади зараз»);
     // delivered_at — надіслано в чат; published_at — вийшло (канал) або Іра натиснула «✅ Виклала»
-    caption: d.caption ?? '', nomusic: Boolean(d.nomusic_path), dest: videoMode(d, channel),
+    caption: d.caption ?? '', why: typeof d.auto?.why === 'string' ? d.auto.why : null, nomusic: Boolean(d.nomusic_path), dest: videoMode(d, channel),
     delivered_at: d.delivered_at ?? null, published_at: d.published_at ?? null,
     // обкладинка: збережена спека або та, що намалював би воркер; кандидати — лише ті, що вже підписані (у списку — нема)
     cover_spec: d.cover_spec ? { ...defaultCover(d), ...d.cover_spec, y: d.cover_spec.y ?? COVER_Y } : defaultCover(d),
