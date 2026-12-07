@@ -125,7 +125,14 @@ export const remounting = (d: Pick<VideoDraft, 'remount'>) => d.remount?.state =
 export type VideoCard = Pick<VideoDraft, 'id' | 'name' | 'format' | 'platform' | 'place' | 'dur' | 'poster' | 'status' | 'scheduled_for' | 'dest' | 'delivered_at' | 'published_at'> & { ready?: boolean; remounting?: boolean }
 // Слот плану, на який агент (montage-test/video_agent.py) не склав відео — бракує кадрів (SQL 021 video_slots)
 export type VideoGap = { plan_id: string; scheduled_for: string; format: 'stories' | 'reel'; topic: string; need: string | null }
-export type VideoList = { items: VideoCard[]; gaps: VideoGap[] }
+// Відео-референс (SQL 029, montage-test/video_refs.py): Іра кинула посилання / файл → розбір → рілс з її кадрів або «бракує»
+export type VideoRef = {
+  id: string; url: string | null; file: boolean; note: string | null
+  status: 'queued' | 'working' | 'ready' | 'gap' | 'error'; step: 'download' | 'analyze' | 'build' | null
+  need: string | null; error: string | null; draft_id: string | null; created_at: string
+  summary: string | null; shots: number | null; dur: number | null; why: string | null; verdict: string | null
+}
+export type VideoList = { items: VideoCard[]; gaps: VideoGap[]; refs: VideoRef[] }
 // Слот за Києвом: «Вт 27.10 о 19:00» (date — «Вт 27.10», time — «19:00»)
 export function slotLabel(iso: string) {
   const p = Object.fromEntries(new Intl.DateTimeFormat('uk-UA', { timeZone: 'Europe/Kyiv', weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
@@ -228,6 +235,11 @@ export const demoVideos = () => [...store.values()].filter((d) => d.status !== '
 export const patchDemoVideo = (id: string, p: Partial<VideoDraft>) => { const d = store.get(id); if (d) store.set(id, { ...d, ...p }) }
 export const demoVideo = (id: string) => structuredClone(store.get(id) ?? DEMO[0])
 export const saveDemoVideo = (d: VideoDraft) => void store.set(d.id, structuredClone(d))
+export const demoVideoRefs: VideoRef[] = [
+  { id: 'demo-ref-1', url: 'https://www.instagram.com/reel/demo/', file: false, note: null, status: 'gap', step: null, error: null, draft_id: null,
+    created_at: '2026-12-07T10:00:00Z', summary: 'Рум-тур по віллі над водою: від входу до тераси з басейном, гачок — плашка зверху на першому кадрі.',
+    shots: 11, dur: 61, why: null, verdict: 'gap', need: 'спальня вілли: ліжко, світло, 2–3 відео по 5–10 с; тераса з басейном над морем, ходьба з камерою, 5–10 с' },
+]
 export const demoVideoGaps: VideoGap[] = [
   { plan_id: 'demo-gap', scheduled_for: '2026-10-31', format: 'stories', topic: 'Пара з приводом · сторіз', need: 'кадри одного місця, що пасують темі — 2–3 відео по 5–15 с' },
 ]

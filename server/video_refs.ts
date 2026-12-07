@@ -1,0 +1,98 @@
+import { db } from './http.js'
+import { isUploadPath, uploadSize, uploadUrl } from './media.js'
+
+// Відео-референси (SQL 029, Сет 3 «Відео під текст»): Іра кидає посилання на чужий рілс або сам файл →
+// воркер montage-test/video_refs.py розбирає структуру й збирає схожий рілс з її кадрів (video_drafts) або каже, чого бракує.
+
+const HOSTS = ['instagram.com', 'tiktok.com', 'youtube.com', 'youtu.be', 'pinterest.com', 'pin.it']
+export const REF_MAX_MB = 100
+const LIST_DAYS = 30
+
+type RefRow = {
+  id: string; url: string | null; src_path: string | null; note: string | null; status: string; step: string | null
+  analysis: { dur?: number; summary?: string; shots?: unknown[]; result?: { verdict?: string; why?: string } } | null
+  need: string | null; draft_id: string | null; error: string | null; created_at: string
+}
+
+// Посилання → нормалізоване (лише https/http і відомі сервіси) або null
+export function cleanRefUrl(raw: unknown): string | null {
+  const s = String(raw ?? '').trim().match(/https?:\/\/\S+/)?.[0] ?? ''
+  if (!s || s.length > 500) return null
+  try {
+    const u = new URL(s)
+    const host = u.hostname.toLowerCase()
+    if (!['http:', 'https:'].includes(u.protocol) || !HOSTS.some((h) => host === h || host.endsWith(`.${h}`))) return null
+    u.hash = ''
+    // igsh / utm — мітки «поділитись», на відео не впливають; без них той самий рілс не дублюється
+    for (const k of [...u.searchParams.keys()]) if (k === 'igsh' || k === 'igshid' || k.startsWith('utm_') || k === 'si') u.searchParams.delete(k)
+    return u.toString()
+  } catch {
+    return null
+  }
+}
+
+function view(r: RefRow) {
+  const a = r.analysis ?? {}
+  return {
+    id: r.id, url: r.url, file: Boolean(r.src_path), note: r.note, status: r.status, step: r.step, need: r.need, error: r.error,
+    draft_id: r.draft_id, created_at: r.created_at,
+    summary: a.summary ?? null, shots: Array.isArray(a.shots) ? a.shots.length : null, dur: a.dur ?? null,
+    why: a.result?.why ?? null, verdict: a.result?.verdict ?? null,
+  }
+}
+export type RefView = ReturnType<typeof view>
+
+// Останні заявки (30 днів, не приховані). Без SQL 029 (нема таблиці) — порожньо, решта «Сьогодні» працює
+export async function listRefs(): Promise<RefView[]> {
+  const since = new Date(Date.now() - LIST_DAYS * 86400e3).toISOString()
+  const r = await db().from('video_refs').select('id, url, src_path, note, status, step, analysis, need, draft_id, error, created_at')
+    .eq('hidden', false).gte('created_at', since).order('created_at', { ascending: false }).limit(8)
+  return r.error ? [] : ((r.data ?? []) as RefRow[]).map(view)
+}
+
+// Нова заявка: url або path (файл уже в Storage за підписаним посиланням) + необов'язкова примітка «про що»
+export async function addRef(b: Record<string, unknown>, userId: number): Promise<{ code: number; error?: string; ref?: RefView }> {
+  const note = String(b.note ?? '').trim().slice(0, 300) || null
+  let row: { url?: string; src_path?: string }
+  if (b.path) {
+    const path = String(b.path)
+    if (!isUploadPath('ref', path, true)) return { code: 400, error: 'bad path' }
+    const size = await uploadSize(path)
+    if (size == null) return { code: 400, error: 'Файл не дійшов — спробуй ще раз' }
+    if (size > REF_MAX_MB * 1024 * 1024) return { code: 400, error: `Файл більший за ${REF_MAX_MB} МБ` }
+    row = { src_path: path }
+  } else {
+    const url = cleanRefUrl(b.url)
+    if (!url) return { code: 400, error: 'Встав посилання на рілс з Instagram, TikTok або YouTube Shorts' }
+    // те саме посилання вже в роботі — не дублюємо
+    const same = await db().from('video_refs').select('id, url, src_path, note, status, step, analysis, need, draft_id, error, created_at')
+      .eq('url', url).in('status', ['queued', 'working']).limit(1)
+    if (same.error) return { code: 500, error: schemaHint(same.error.message) }
+    if (same.data?.length) return { code: 200, ref: view(same.data[0] as RefRow) }
+    row = { url }
+  }
+  const ins = await db().from('video_refs').insert({ ...row, note, created_by: userId })
+    .select('id, url, src_path, note, status, step, analysis, need, draft_id, error, created_at').single()
+  if (ins.error) return { code: 500, error: schemaHint(ins.error.message) }
+  return { code: 200, ref: view(ins.data as RefRow) }
+}
+
+// Спробувати ще раз (після помилки або коли Іра закинула нові кадри в 00_Inbox після «бракує»)
+export async function retryRef(id: string): Promise<{ code: number; error?: string }> {
+  const r = await db().from('video_refs').update({ status: 'queued', step: null, error: null, attempts: 0, updated_at: new Date().toISOString() })
+    .eq('id', id).in('status', ['error', 'gap', 'ready']).not('url', 'is', null).select('id')
+  if (r.error) return { code: 500, error: r.error.message }
+  // файл після розбору видалено — повторити можна лише посилання
+  return r.data?.length ? { code: 200 } : { code: 409, error: 'Файл уже розібрано й видалено — надішли його ще раз' }
+}
+
+export async function hideRef(id: string): Promise<boolean> {
+  const r = await db().from('video_refs').update({ hidden: true }).eq('id', id).select('id')
+  return !r.error && Boolean(r.data?.length)
+}
+
+export const refUploadUrl = (ext: 'mov' | 'mp4') => uploadUrl('ref', ext)
+
+function schemaHint(msg: string) {
+  return /video_refs/.test(msg) && /does not exist|schema cache/.test(msg) ? 'Референси ще налаштовуємо (Влад запускає SQL 029)' : msg
+}

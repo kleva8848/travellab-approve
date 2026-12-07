@@ -5,6 +5,7 @@ import { pubState, slotLabel, type PubState, type VideoCard, type VideoGap, type
 import { matchFilter, PlatformFilter, type Filter } from './CalendarScreen'
 import { PILLAR, PLATFORM } from './PostScreen'
 import { RulesAdmin } from './RulesAdmin'
+import { VideoRefs } from './VideoRefs'
 import { Label, Spinner } from './ui'
 import { PublishedButton, usePublished } from '../lib/usePublished'
 import { markVideoPosted, unmarkVideoPosted } from '../lib/api'
@@ -96,6 +97,7 @@ export function TodayScreen({ me, queue, filter, setFilter, story, videos, queue
           <List title="Агент переробляє" items={working} onOpen={onOpen} badge={<span className="chip warn">переробляю</span>} />
           <List title="Затверджено" items={approved} onOpen={onOpen} action={(q) => <PublishedButton onClick={() => void pub.mark(q)} />} />
           {story && <StoryCard story={story} />}
+          {videos && <VideoRefs refs={videos.refs} onChanged={onChanged} onOpenVideo={onOpenVideo} />}
         </>
       )}
       {me.is_admin && <RulesAdmin />}

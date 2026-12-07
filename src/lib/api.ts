@@ -1,6 +1,6 @@
 import { PRESETS, type Preset, type PhotoSpec, type SpecFrame, type StyleKey, type VisualStyle } from './photoSpec'
 import { isDemo, tg } from './tg'
-import { demoVideo, demoVideoGaps, demoVideos, patchDemoVideo, saveDemoVideo, type CoverMedia, type CoverSpec, type RemountJob, type VideoDraft, type VideoList, type VideoPlan } from './video'
+import { demoVideo, demoVideoGaps, demoVideoRefs, demoVideos, patchDemoVideo, saveDemoVideo, type CoverMedia, type CoverSpec, type RemountJob, type VideoDraft, type VideoList, type VideoPlan, type VideoRef } from './video'
 
 export class ApiError extends Error {
   status: number
@@ -372,9 +372,37 @@ export async function audienceAction(a: AudienceAction): Promise<Audiences> {
 // ───────────── Сторіз / рілс (SQL 018, /api/video) ─────────────
 
 export async function getVideos(): Promise<VideoList> {
-  if (isDemo) return { items: demoVideos(), gaps: demoVideoGaps }
+  if (isDemo) return { items: demoVideos(), gaps: demoVideoGaps, refs: demoVideoRefs }
   const r = await call<Partial<VideoList>>('/api/video')
-  return { items: r.items ?? [], gaps: r.gaps ?? [] }
+  return { items: r.items ?? [], gaps: r.gaps ?? [], refs: r.refs ?? [] }
+}
+
+// Відео-референс: посилання або файл (спершу ref_upload_url → PUT у Storage → ref_add з path)
+export async function addVideoRef(p: { url?: string; path?: string; note?: string }): Promise<VideoRef> {
+  if (isDemo) {
+    await wait(300)
+    const ref: VideoRef = { id: `demo-${Date.now()}`, url: p.url ?? null, file: Boolean(p.path), note: p.note ?? null, status: 'queued', step: null, need: null, error: null,
+      draft_id: null, created_at: new Date().toISOString(), summary: null, shots: null, dur: null, why: null, verdict: null }
+    demoVideoRefs.unshift(ref)
+    return ref
+  }
+  const r = await call<{ ref: VideoRef }>('/api/video', { method: 'POST', body: JSON.stringify({ action: 'ref_add', ...p }) })
+  return r.ref
+}
+
+export async function videoRefUploadUrl(ext: 'mov' | 'mp4'): Promise<{ path: string; signed_url: string }> {
+  if (isDemo) return { path: `uploads/ref/demo.${ext}`, signed_url: '' }
+  return call('/api/video', { method: 'POST', body: JSON.stringify({ action: 'ref_upload_url', ext }) })
+}
+
+export async function videoRefAction(action: 'ref_retry' | 'ref_hide', ref_id: string): Promise<void> {
+  if (isDemo) {
+    const i = demoVideoRefs.findIndex((x) => x.id === ref_id)
+    if (i >= 0 && action === 'ref_hide') demoVideoRefs.splice(i, 1)
+    else if (i >= 0) Object.assign(demoVideoRefs[i], { status: 'queued', error: null })
+    return
+  }
+  await call('/api/video', { method: 'POST', body: JSON.stringify({ action, ref_id }) })
 }
 
 export async function getVideo(id: string): Promise<VideoDraft> {

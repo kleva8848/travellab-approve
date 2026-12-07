@@ -3,11 +3,12 @@ import { db, fail, requireUser } from '../server/http.js'
 import { failSchema } from '../server/schema.js'
 import { FINAL_RESET, PUBLISHED_ERR, ackRemount, cleanPlan, coverMedia, coverTitles, draftMeta, getVideo, listVideoGaps, listVideos, previewCover, requestRemount, resendFinal, rewriteCaption, saveCaption, saveCover, sendCover } from '../server/video.js'
 import { markPosted, unmarkPosted } from '../server/video_publish.js'
+import { addRef, hideRef, listRefs, refUploadUrl, retryRef } from '../server/video_refs.js'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 // Сторіз / рілс на перегляд (SQL 018 video_drafts).
-// GET → { items, gaps } (список для «Сьогодні»; gaps — слоти, де агенту бракує кадрів, SQL 021) · GET ?id= → { video } (редактор, файли — signed URL)
+// GET → { items, gaps, refs } (список для «Сьогодні»; gaps — слоти, де агенту бракує кадрів, SQL 021; refs — відео-референси, SQL 029) · GET ?id= → { video } (редактор, файли — signed URL)
 // POST { action: 'save', id, plan, expected_updated_at? } — правки тексту / знака / обкладинки
 //      { action: 'approve', id, plan? } — затвердити (з планом — спершу зберегти) · 'unapprove' · 'skip' — не публікувати
 //      { action: 'resend', id } — готове відео (SQL 019) ще раз у чат того, хто натиснув → { ok, sent_at }
@@ -25,6 +26,9 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 //      { action: 'cover_send', id } — обкладинка файлом у чат того, хто натиснув → { ok, sent_at }
 //      { action: 'cover_media', id } — фото з бази для фону (сет 3): цього місця першими, вертикальні першими → { ok, items: [{media_id, url, here, vertical}] }
 //      { action: 'cover_titles', id, spec? } — 3–4 AI-варіанти заголовка (n8n «Video Cover Titles», 5–20 с); нічого не зберігає → { ok, titles }
+// Референси (SQL 029, воркер montage-test/video_refs.py), без id відео:
+//      { action: 'ref_add', url? | path?, note? } — посилання на чужий рілс або файл (після ref_upload_url) → { ok, ref }
+//      { action: 'ref_upload_url', ext: 'mov'|'mp4' } → { ok, path, signed_url } · { action: 'ref_retry' | 'ref_hide', ref_id }
 // Відповідь POST → { ok, status, updated_at }. Фінальний mp4 з шарами збирає montage-test/final_worker.py (бере approved без final_path);
 // save / approve / unapprove чистять final_* — після правки воркер збирає нове відео
 export default async function handler(req: VercelRequest, res: VercelResponse) {
@@ -34,8 +38,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     if (req.method === 'GET') {
       const id = String(req.query.id ?? '')
       if (!id) {
-        const [items, gaps] = await Promise.all([listVideos(), listVideoGaps()])
-        return void res.json({ items, gaps })
+        const [items, gaps, refs] = await Promise.all([listVideos(), listVideoGaps(), listRefs()])
+        return void res.json({ items, gaps, refs })
       }
       if (!UUID.test(id)) return void res.status(400).json({ error: 'bad id' })
       const video = await getVideo(id)
@@ -45,6 +49,18 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     if (req.method !== 'POST') return void res.status(405).json({ error: 'GET / POST only' })
 
     const b = (req.body ?? {}) as Record<string, unknown>
+    if (b.action === 'ref_add') {
+      const { code, ...r } = await addRef(b, user.id)
+      return void res.status(code).json(code === 200 ? { ok: true, ...r } : r)
+    }
+    if (b.action === 'ref_upload_url') return void res.json({ ok: true, ...(await refUploadUrl(b.ext === 'mov' ? 'mov' : 'mp4')) })
+    if (b.action === 'ref_retry' || b.action === 'ref_hide') {
+      const rid = String(b.ref_id ?? '')
+      if (!UUID.test(rid)) return void res.status(400).json({ error: 'bad ref_id' })
+      if (b.action === 'ref_hide') return void res.json({ ok: await hideRef(rid) })
+      const { code, ...r } = await retryRef(rid)
+      return void res.status(code).json(code === 200 ? { ok: true } : r)
+    }
     const id = String(b.id ?? '')
     if (!UUID.test(id)) return void res.status(400).json({ error: 'bad id' })
     if (b.action === 'resend') {
