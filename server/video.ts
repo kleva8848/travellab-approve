@@ -29,7 +29,7 @@ type DraftRow = {
   remount: Remount | null
   montage: Montage | null
   // публікація (сет 7, SQL 022, server/video_publish.ts)
-  caption: string | null; auto?: { why?: string } | null; nomusic_path: string | null; delivered_at: string | null; published_at: string | null
+  caption: string | null; auto?: { why?: string; variants?: { hook?: string[]; closing?: string[] } } | null; nomusic_path: string | null; delivered_at: string | null; published_at: string | null
   published_ref: { via?: string; posted_via?: string } | null
   // окрема обкладинка (SQL 025): що намальовано + чисті кадри-кандидати (montage-test/cover.py)
   cover_spec: CoverSpec | null; cover_cands: CoverCand[] | null
@@ -96,7 +96,8 @@ function view(d: DraftRow, urls: Map<string, string>, channel: boolean) {
     voice: d.montage?.voice ? { dur: Number(d.montage.voice.dur) } : null,
     // публікація: dest — куди в слот (channel — TG-канал автоматом, chat — Ірі в чат «виклади зараз»);
     // delivered_at — надіслано в чат; published_at — вийшло (канал) або Іра натиснула «✅ Виклала»
-    caption: d.caption ?? '', why: typeof d.auto?.why === 'string' ? d.auto.why : null, nomusic: Boolean(d.nomusic_path), dest: videoMode(d, channel),
+    caption: d.caption ?? '', why: typeof d.auto?.why === 'string' ? d.auto.why : null,
+    variants: pickVariants(d.auto?.variants), nomusic: Boolean(d.nomusic_path), dest: videoMode(d, channel),
     delivered_at: d.delivered_at ?? null, published_at: d.published_at ?? null,
     // обкладинка: збережена спека або та, що намалював би воркер; кандидати — лише ті, що вже підписані (у списку — нема)
     cover_spec: d.cover_spec ? { ...defaultCover(d), ...d.cover_spec, y: d.cover_spec.y ?? COVER_Y } : defaultCover(d),
@@ -715,4 +716,15 @@ export async function photoTitles(planId: string, raw: unknown) {
   }
   if (!titles.length) return { code: 502, error: 'Агент зараз не відповів — спробуй ще раз за хвилинку.' }
   return { code: 200, titles }
+}
+
+// Альтернативи тексту на екрані (video_agent.py → auto.variants): лише рядки, ≤2 на кожен вид
+function pickVariants(v: unknown): { hook: string[]; closing: string[] } | null {
+  if (!v || typeof v !== 'object') return null
+  const take = (k: 'hook' | 'closing') => {
+    const a = (v as Record<string, unknown>)[k]
+    return Array.isArray(a) ? a.filter((x): x is string => typeof x === 'string' && x.trim() !== '').slice(0, 2) : []
+  }
+  const out = { hook: take('hook'), closing: take('closing') }
+  return out.hook.length || out.closing.length ? out : null
 }

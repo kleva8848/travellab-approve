@@ -71,6 +71,8 @@ export type VideoDraft = {
   render_error?: string | null
   // чому агент обрав саме ці кадри (video_agent.py → video_drafts.auto.why): для рілсу — які слова затвердженого тексту вони ілюструють
   why?: string | null
+  // 2 альтернативи гачка й фінального рядка тексту на екрані (агент, 07.12): тап → підставляє в перший / останній текст
+  variants?: { hook: string[]; closing: string[] } | null
   // перемонтаж кадрів (SQL 020): queued / running — монтую, текст не правиться; done — note: що сталось з текстами; error — чому ні
   remount?: { state: RemountState; kind: RemountKind; note: string[]; error: string | null } | null
   // звук (сет 6, montage-test/music.py): музика з бібліотеки Mixkit і голос Іри з бота; voice_link — бот чекає голосове саме до цього відео

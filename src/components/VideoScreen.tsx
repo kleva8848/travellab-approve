@@ -181,6 +181,18 @@ function Editor({ initial, onBack }: { initial: VideoDraft; onBack: () => void }
 
   const curText = d.texts.find((x) => x.id === sel)
 
+  // Варіант агента → перший текст (початок) або останній (кінець): міняємо слова першого / останнього рядка, стиль і місце лишаються
+  const applyVariant = (kind: 'hook' | 'closing', v: string) => {
+    const clean = v.replace(/\*/g, '').trim()
+    const list = [...d.texts].filter((x) => !x.sec).sort((a, b) => a.from - b.from)
+    const target = kind === 'hook' ? list[0] : list[list.length - 1]
+    if (!target) return
+    const idx = kind === 'hook' ? 0 : target.lines.length - 1
+    haptic('tap')
+    updText(target.id, (x) => { x.lines[idx] = { ...x.lines[idx], text: clean, gold: [] } })
+    setTimeout(() => select(target.id), 0)
+  }
+
   const addText = () => {
     const shotNow = Math.max(0, d.shots.findIndex((s) => t >= s.t0 && t < s.t1))
     const tx: VText = { id: newId(), from: shotNow, to: shotNow, y: 820, scrim: 0.28, lines: [{ text: 'Новий текст', style: 'hook', gold: [] }] }
@@ -430,6 +442,22 @@ function Editor({ initial, onBack }: { initial: VideoDraft; onBack: () => void }
             ) : (
               <div className="card mt-3 text-[13.5px] leading-snug" style={{ color: 'var(--hint)' }}>
                 Обери текст угорі або торкнись його на відео. Тут можна змінити слова, шрифт, золото, місце, на яких кадрах видно.
+              </div>
+            )}
+            {!locked && !published && d.variants && (d.variants.hook.length > 0 || d.variants.closing.length > 0) && (
+              <div className="card mt-3">
+                <b className="block text-[14.5px]">Інші варіанти тексту</b>
+                <span className="text-[13px]" style={{ color: 'var(--hint)' }}>Торкнись — підставлю замість поточного; потім можна підправити</span>
+                {([['hook', 'Початок'], ['closing', 'Кінець']] as const).map(([k, title]) => d.variants![k].length > 0 && (
+                  <div key={k} className="mt-2">
+                    <span className="text-[12.5px]" style={{ color: 'var(--hint)' }}>{title}</span>
+                    <div className="qchips">
+                      {d.variants![k].map((v) => (
+                        <button key={v} onClick={() => applyVariant(k, v)}>{v.replace(/\*/g, '')}</button>
+                      ))}
+                    </div>
+                  </div>
+                ))}
               </div>
             )}
           </>
