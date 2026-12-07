@@ -142,6 +142,9 @@ import sharp2 from "sharp";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 var FONT = {
+  // Рішення Іри 07.12.2026: усі пости — Jost Light (Cormorant / Tenor / рукопис лишаються лише для старих збережених спек).
+  // У Jost немає українських і ї є ґ — у файлі вони добудовані з Nunito Sans Light під x-height Jost (server/fonts/Jost-Light.ttf)
+  jost: { name: "Jost", file: "Jost-Light.ttf", weight: 300, space: 0.3, script: false, asc: 1.07, desc: 0.375 },
   cormorant: { name: "Cormorant Garamond", file: "CormorantGaramond-Medium.ttf", weight: 500, space: 0.234, script: false, asc: 0.924, desc: 0.287 },
   tenor: { name: "Tenor Sans", file: "TenorSans-Regular.ttf", weight: 400, space: 0.35, script: false, asc: 0.92, desc: 0.25 },
   // тимчасова заміна Buongiorno Rastellino (сет 6) — безкоштовний Marck Script з кирилицею
@@ -154,7 +157,7 @@ var capLetter = (text) => {
   return c && CAP_OK.has(c) ? c : null;
 };
 function capBox(titleFont, size, lh) {
-  const t = FONT[titleFont] ?? FONT.cormorant;
+  const t = FONT[titleFont] ?? FONT.jost;
   const c = FONT[CAP.font];
   const cs = Math.round(size * CAP.scale);
   const mt = Math.round(((lh - t.asc - t.desc) / 2 + t.asc) * size + CAP.drop * size - ((1 - c.asc - c.desc) / 2 + c.asc) * cs);
@@ -273,7 +276,7 @@ async function textLayer(w, h, t, zone, frame, inset = 0, opts = {}) {
   return sharp2(Buffer.from(svg)).png().toBuffer();
 }
 function specBlock(b, unit, gap, color, shadow) {
-  const f = FONT[b.font] ?? FONT.cormorant;
+  const f = FONT[b.font] ?? FONT.jost;
   const size = Math.max(8, Math.round(b.size * unit));
   const upper = !f.script && b.cap === "upper";
   const track = upper ? TRACK_UPPER * size : 0;
@@ -296,7 +299,7 @@ function specBlock(b, unit, gap, color, shadow) {
     groups.map((g) => g.length === 1 ? word(g[0]) : el("div", { ...row, display: "flex", columnGap: sp }, g.map(word)))
   ));
 }
-var capOf = (b) => b.cap === "hand" && b.role === "title" && !(FONT[b.font] ?? FONT.cormorant).script ? capLetter(b.text) : null;
+var capOf = (b) => b.cap === "hand" && b.role === "title" && !(FONT[b.font] ?? FONT.jost).script ? capLetter(b.text) : null;
 async function specLayer(w, h, spec, frame, inset = 0) {
   const blocks = spec.blocks.filter((b) => b.text.trim());
   if (!blocks.length) return null;

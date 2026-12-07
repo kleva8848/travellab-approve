@@ -696,8 +696,8 @@ export async function specFromAgent(b: Base, t: (PhotoText & { zone_hint?: strin
   const mul = edit.size === 'bigger' ? 1.2 : edit.size === 'smaller' ? 0.85 : 1
   const title = t?.title ?? ''
   const blocks: SpecBlock[] = [
-    ...(first || t?.kicker ? [{ role: 'kicker' as const, text: t?.kicker ?? '', font: 'tenor' as const, size: 0.026, lh: 1.3, gold: [], cap: 'upper' as const }] : []),
-    { role: 'title', text: title, font: 'cormorant', size: Math.round((t?.small ? 0.05 : title.length > 34 ? 0.058 : 0.068) * 1.1 * mul * 10000) / 10000, lh: 1.18, gold: [], cap: null },
+    ...(first || t?.kicker ? [{ role: 'kicker' as const, text: t?.kicker ?? '', font: 'jost' as const, size: 0.026, lh: 1.3, gold: [], cap: 'upper' as const }] : []),
+    { role: 'title', text: title, font: 'jost', size: Math.round((t?.small ? 0.044 : title.length > 34 ? 0.05 : 0.058) * mul * 10000) / 10000, lh: 1.22, gold: [], cap: null },
   ]
   const side = edit.width === 'wide' ? 0.035 : edit.width === 'narrow' ? 0.18 : 0.09
   const spec: PhotoSpec = { v: 1, x: 0.5, y: zone.zone === 'top' ? 0.18 : 0.82, w: Math.round((1 - 2 * side) * 1000) / 1000, veil: null, color: zone.text, blocks, source: 'ai' }

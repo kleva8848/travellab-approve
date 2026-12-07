@@ -54,7 +54,7 @@ export type PhotoSpec = { v: 1; x: number; y: number; w: number; veil: number | 
 // Блок → вузли satori. Слова — flex-елементи з відступом рівно в пробіл (satori не вміє інлайн-спанів для золотих слів),
 // той самий layout малює DOM-прев'ю в src/components/PhotoEditor.tsx
 function specBlock(b: SpecBlock, unit: number, gap: number, color: string, shadow: string): El[] {
-  const f = FONT[b.font] ?? FONT.cormorant
+  const f = FONT[b.font] ?? FONT.jost
   const size = Math.max(8, Math.round(b.size * unit))
   const upper = !f.script && b.cap === 'upper'
   const track = upper ? TRACK_UPPER * size : 0
@@ -79,7 +79,7 @@ function specBlock(b: SpecBlock, unit: number, gap: number, color: string, shado
 }
 
 // Рукописна літера цього блоку або null: лише заголовок, не рукописним шрифтом, перша літера зі списку CAP_OK
-export const capOf = (b: SpecBlock) => (b.cap === 'hand' && b.role === 'title' && !(FONT[b.font] ?? FONT.cormorant).script ? capLetter(b.text) : null)
+export const capOf = (b: SpecBlock) => (b.cap === 'hand' && b.role === 'title' && !(FONT[b.font] ?? FONT.jost).script ? capLetter(b.text) : null)
 
 // Прозорий PNG w×h зі спекою Іри; frame — біла рамка, inset — зони інтерфейсу згори/знизу (сторіз)
 export async function specLayer(w: number, h: number, spec: PhotoSpec, frame: number, inset = 0): Promise<Buffer | null> {

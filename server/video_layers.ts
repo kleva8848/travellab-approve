@@ -18,16 +18,18 @@ const FADE = 0.45
 const SUB_FADE = 0.12   // субтитри голосу (сет 6) — швидко, щоб встигали за мовою
 
 const STYLES: Record<string, { font: string; size: number; gold: boolean; gap: number; track: number; upper: boolean }> = {
-  hook: { font: 'cormorant', size: 84, gold: false, gap: 14, track: 0, upper: false },
-  title: { font: 'cormorant', size: 70, gold: false, gap: 12, track: 0, upper: false },
-  word: { font: 'cormorant', size: 120, gold: false, gap: 10, track: 6, upper: false },
-  num: { font: 'tenor', size: 110, gold: true, gap: 6, track: 4, upper: false },
-  sub: { font: 'tenor', size: 46, gold: false, gap: 12, track: 1, upper: false },
-  label: { font: 'tenor', size: 38, gold: true, gap: 10, track: 7, upper: true },
+  hook: { font: 'jost', size: 76, gold: false, gap: 14, track: 0, upper: false },
+  title: { font: 'jost', size: 64, gold: false, gap: 12, track: 0, upper: false },
+  word: { font: 'jost', size: 108, gold: false, gap: 10, track: 6, upper: false },
+  num: { font: 'jost', size: 110, gold: true, gap: 6, track: 4, upper: false },
+  sub: { font: 'jost', size: 46, gold: false, gap: 12, track: 1, upper: false },
+  label: { font: 'jost', size: 38, gold: true, gap: 10, track: 7, upper: true },
 }
 // Брендові шрифти — як FONT у src/lib/video.ts (hand = Marck Script, тимчасова заміна Buongiorno Rastellino)
 // asc / desc — hhea з TTF (частки кегля), для рукописної літери обкладинки
-const FONT: Record<string, { name: string; file: string; weight: 400 | 500; lh: number; scale: number; script: boolean; asc: number; desc: number }> = {
+const FONT: Record<string, { name: string; file: string; weight: 300 | 400 | 500; lh: number; scale: number; script: boolean; asc: number; desc: number }> = {
+  // Рішення Іри 07.12.2026: Jost Light скрізь (і ї є ґ добудовані з Nunito Sans Light). lh 1.3 — тісніше за Pillow-формулу, одна відстань між рядками
+  jost: { name: 'Jost', file: 'Jost-Light.ttf', weight: 300, lh: 1.3, scale: 1, script: false, asc: 1.07, desc: 0.375 },
   cormorant: { name: 'Cormorant Garamond', file: 'CormorantGaramond-Medium.ttf', weight: 500, lh: 1.308, scale: 1.1, script: false, asc: 0.924, desc: 0.287 },
   tenor: { name: 'Tenor Sans', file: 'TenorSans-Regular.ttf', weight: 400, lh: 1.264, scale: 1, script: false, asc: 0.92, desc: 0.25 },
   hand: { name: 'Marck Script', file: 'MarckScript-Regular.ttf', weight: 400, lh: 1.349, scale: 1.15, script: true, asc: 0.864, desc: 0.385 },
@@ -49,7 +51,7 @@ const dir = (sub: string) => {
   return existsSync(cwd) ? `${cwd}/` : fileURLToPath(new URL(`./${sub}/`, import.meta.url))
 }
 
-let fonts: { name: string; data: Buffer; weight: 400 | 500; style: 'normal' }[] | null = null
+let fonts: { name: string; data: Buffer; weight: 300 | 400 | 500; style: 'normal' }[] | null = null
 function loadFonts() {
   fonts ??= Object.values(FONT).map((f) => ({ name: f.name, data: readFileSync(dir('fonts') + f.file), weight: f.weight, style: 'normal' as const }))
   return fonts
@@ -240,7 +242,7 @@ export async function coverJpeg(bg: Buffer, spec: CoverSpec, width?: number): Pr
     .map((w, i, a) => w + (i === a.length - 1 ? '' : /^\p{L}{1,2}$/u.test(w) ? '\u00A0' : ' ')).join('')
   const lines: VLine[] = []
   if (spec.kicker?.trim()) lines.push({ text: clean(spec.kicker.trim()), style: 'label', gold: [] })
-  if (spec.title?.trim()) lines.push({ text: clean(spec.title.trim()), style: 'hook', gold: goldIdx(spec.title.trim()), ...(spec.font === 'tenor' ? { font: 'tenor' } : {}), ...(spec.cap === 'hand' ? { cap: 'hand' as const } : {}) })
+  if (spec.title?.trim()) lines.push({ text: clean(spec.title.trim()), style: 'hook', gold: goldIdx(spec.title.trim()), ...(spec.font === 'tenor' ? { font: 'tenor' } : {}) })
   const layers: OverlayOptions[] = []
   const y = Math.max(COVER_Y_MIN, Math.min(COVER_Y_MAX, Math.round(Number(spec.y ?? COVER_Y)) || COVER_Y))
   if (lines.length) layers.push({ input: await textPng({ id: 'cover', from: 0, to: 0, y: 0, scrim: 0.42, lines } as VText, y) })

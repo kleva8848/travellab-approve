@@ -2,8 +2,7 @@ import { db } from './http.js'
 import { FONT, type SpecFont } from './typo.js'
 
 // Шрифтові пари для тексту агента на фото (сет 6, голосові Іри 20.11: «все одним шрифтом, рукописних літер нема»).
-// Рішення Іри 23.09 (TSK-191): готель / трансфер / інфо — Tenor Sans без рукопису; досвід, family, думки — серифний шрифт
-// з рукописною першою літерою. Мінімал — лише заголовок, без надпису зверху (атмосферні фото говорять самі).
+// Рішення Іри 07.12.2026: усі пресети — Jost Light, без рукописної літери (раніше 23.09: Tenor Sans / Cormorant + рукопис). Мінімал — лише заголовок, без надпису зверху (атмосферні фото говорять самі).
 // Пресет обирає код за рубрикою (порт pickVisualStyle з PostGenerator_src/prompt.js) і запам'ятовує в render_params.visual_style,
 // тож пари чергуються самі разом із рубриками тижня. Іра може змінити стиль поста в редакторі (обкладинка) і «Запам'ятати для всіх»
 // (render_prefs, scope global, key style:<назва>) — тоді так виглядатимуть усі пости цього стилю, крім тих, де текст її власний.
@@ -20,19 +19,19 @@ export type Preset = { kicker: Look | null; title: Look; caption: Look }
 
 export const PRESETS: Record<StyleKey, Preset> = {
   hotel: {
-    kicker: { font: 'tenor', size: 0.026, lh: 1.3, cap: 'upper' },
-    title: { font: 'tenor', size: 0.058, lh: 1.22, cap: null },
-    caption: { font: 'tenor', size: 0.043, lh: 1.22, cap: null },
+    kicker: { font: 'jost', size: 0.026, lh: 1.3, cap: 'upper' },
+    title: { font: 'jost', size: 0.058, lh: 1.22, cap: null },
+    caption: { font: 'jost', size: 0.043, lh: 1.22, cap: null },
   },
   thought: {
-    kicker: { font: 'tenor', size: 0.026, lh: 1.3, cap: 'upper' },
-    title: { font: 'cormorant', size: 0.0748, lh: 1.18, cap: 'hand' },
-    caption: { font: 'cormorant', size: 0.055, lh: 1.18, cap: null },
+    kicker: { font: 'jost', size: 0.026, lh: 1.3, cap: 'upper' },
+    title: { font: 'jost', size: 0.062, lh: 1.2, cap: null },
+    caption: { font: 'jost', size: 0.046, lh: 1.2, cap: null },
   },
   minimal: {
     kicker: null,
-    title: { font: 'cormorant', size: 0.062, lh: 1.2, cap: null },
-    caption: { font: 'cormorant', size: 0.05, lh: 1.2, cap: null },
+    title: { font: 'jost', size: 0.056, lh: 1.22, cap: null },
+    caption: { font: 'jost', size: 0.044, lh: 1.22, cap: null },
   },
 }
 

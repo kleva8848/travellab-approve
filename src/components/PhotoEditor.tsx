@@ -25,7 +25,7 @@ type Props = {
   onSave: (spec: PhotoSpec | null, style?: StyleKey) => Promise<boolean>
 }
 
-const FONTS: SpecFont[] = ['cormorant', 'tenor', 'hand']
+const FONTS: SpecFont[] = ['jost']
 const DEBOUNCE_MS = 350
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
 const r4 = (v: number) => Math.round(v * 10000) / 10000
@@ -110,7 +110,7 @@ export function PhotoEditor({ planId, mediaId, slide, photos, busy, onClose, onS
   }
   const addKicker = () => {
     haptic('select')
-    const blocks: SpecBlock[] = [{ role: 'kicker', text: '', font: 'tenor', size: 0.026, lh: 1.3, gold: [], cap: 'upper' }, ...spec.blocks]
+    const blocks: SpecBlock[] = [{ role: 'kicker', text: '', font: 'jost', size: 0.026, lh: 1.3, gold: [], cap: 'upper' }, ...spec.blocks]
     set({ blocks })
     setSel(0)
     setEditing(true)
@@ -258,10 +258,6 @@ export function PhotoEditor({ planId, mediaId, slide, photos, busy, onClose, onS
             ))}
             {block.font !== 'hand' && (
               <button className={block.cap === 'upper' ? 'on' : ''} onClick={() => { haptic('select'); setBlock(sel, { cap: block.cap === 'upper' ? null : 'upper' }) }}>ВЕЛИКИМИ</button>
-            )}
-            {cover && isTitle && block.font !== 'hand' && (
-              <button className={block.cap === 'hand' ? 'on' : ''} style={{ fontFamily: SPEC_FONT[CAP.font].family, fontSize: 16 }}
-                onClick={() => { haptic('select'); setBlock(sel, { cap: block.cap === 'hand' ? null : 'hand' }) }}>Рукописна літера</button>
             )}
           </div>
           {block.cap === 'hand' && isTitle && block.text.trim() && !capLetter(block.text) && (

@@ -12,20 +12,21 @@ export type LineStyle = 'hook' | 'title' | 'word' | 'num' | 'sub' | 'label'
 
 // Брендові шрифти (Index TravelLab 2026-10-02): Cormorant Garamond замість Prata, Tenor Sans, рукописний.
 // Buongiorno Rastellino не куплений → hand = Marck Script (є кирилиця), ТИМЧАСОВО. Ті самі TTF — у server/fonts (фінальний рендер).
-export type FontKey = 'cormorant' | 'tenor' | 'hand'
+export type FontKey = 'jost' | 'cormorant' | 'tenor' | 'hand'
 
 // Ті самі стилі, що в stories.py (STYLES); font — шрифт за замовчуванням, Іра може змінити на рядку (VLine.font)
 export const STYLES: Record<LineStyle, { name: string; font: FontKey; size: number; gold: boolean; gap: number; track: number; upper: boolean }> = {
-  hook: { name: 'Заголовок', font: 'cormorant', size: 84, gold: false, gap: 14, track: 0, upper: false },
-  title: { name: 'Заголовок менший', font: 'cormorant', size: 70, gold: false, gap: 12, track: 0, upper: false },
-  word: { name: 'Одне слово', font: 'cormorant', size: 120, gold: false, gap: 10, track: 6, upper: false },
-  num: { name: 'Номер', font: 'tenor', size: 110, gold: true, gap: 6, track: 4, upper: false },
-  sub: { name: 'Підпис', font: 'tenor', size: 46, gold: false, gap: 12, track: 1, upper: false },
-  label: { name: 'Мітка', font: 'tenor', size: 38, gold: true, gap: 10, track: 7, upper: true },
+  hook: { name: 'Заголовок', font: 'jost', size: 76, gold: false, gap: 14, track: 0, upper: false },
+  title: { name: 'Заголовок менший', font: 'jost', size: 64, gold: false, gap: 12, track: 0, upper: false },
+  word: { name: 'Одне слово', font: 'jost', size: 108, gold: false, gap: 10, track: 6, upper: false },
+  num: { name: 'Номер', font: 'jost', size: 110, gold: true, gap: 6, track: 4, upper: false },
+  sub: { name: 'Підпис', font: 'jost', size: 46, gold: false, gap: 12, track: 1, upper: false },
+  label: { name: 'Мітка', font: 'jost', size: 38, gold: true, gap: 10, track: 7, upper: true },
 }
 // lh — висота рядка як у Pillow ((ascent+descent)·1.08); scale — множник кегля, щоб шрифти з меншим очком читались як Tenor;
 // script — рукописний: без розрядки й капсу (рвуть з'єднання літер). Копія — у server/video_layers.ts і montage-test/remount_worker.py
 export const FONT: Record<FontKey, { name: string; family: string; weight: number; lh: number; scale: number; script: boolean }> = {
+  jost: { name: 'Jost Light', family: '"Jost Light", sans-serif', weight: 300, lh: 1.3, scale: 1, script: false },
   cormorant: { name: 'Cormorant', family: '"Cormorant Garamond", serif', weight: 500, lh: 1.308, scale: 1.1, script: false },
   tenor: { name: 'Tenor', family: '"Tenor Sans", sans-serif', weight: 400, lh: 1.264, scale: 1, script: false },
   hand: { name: 'Рукописний (тимчасово)', family: '"Marck Script", cursive', weight: 400, lh: 1.349, scale: 1.15, script: true },

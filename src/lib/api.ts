@@ -591,8 +591,8 @@ const demo = (() => {
       const saved = cur?.render_params?.photo_spec?.[mid] ?? null
       const first = cur?.media_ids[0] === mid
       const s: PhotoSpec = spec ?? saved ?? { v: 1, x: 0.5, y: 0.8, w: 0.82, veil: null, color: 'light', source: 'ai', blocks: [
-        ...(first ? [{ role: 'kicker' as const, text: 'Мальдіви · Демо-готель', font: 'tenor' as const, size: 0.026, lh: 1.3, gold: [], cap: 'upper' as const }] : []),
-        { role: 'title', text: first ? 'Риф просто біля берега' : 'Маска після сніданку', font: 'cormorant', size: first ? 0.0748 : 0.055, lh: 1.18, gold: [], cap: null },
+        ...(first ? [{ role: 'kicker' as const, text: 'Мальдіви · Демо-готель', font: 'jost' as const, size: 0.026, lh: 1.3, gold: [], cap: 'upper' as const }] : []),
+        { role: 'title', text: first ? 'Риф просто біля берега' : 'Маска після сніданку', font: 'jost', size: first ? 0.058 : 0.043, lh: 1.22, gold: [], cap: null },
       ] }
       return { jpg: '', bg: p.media[mid]?.url ?? '', spec: structuredClone(s), frame: { w: 1080, h: 1350, pad: 30, inset: 0 }, saved: Boolean(saved), style: cur?.render_params?.visual_style ?? 'thought', presets: structuredClone(PRESETS), custom: [] }
     },

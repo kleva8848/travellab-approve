@@ -12,7 +12,7 @@ const TTL_SEC = 2 * 60 * 60
 const VH = 1920
 
 const STYLES = new Set(['hook', 'title', 'word', 'num', 'sub', 'label'])
-const FONTS = new Set(['cormorant', 'tenor', 'hand'])  // брендові шрифти рядка (src/lib/video.ts FONT)
+const FONTS = new Set(['jost', 'cormorant', 'tenor', 'hand'])  // брендові шрифти рядка (src/lib/video.ts FONT)
 const WM_KINDS = new Set(['wm2', 'wm1', 'wm3', 'off'])
 const WM_POS = new Set(['br', 'tr', 'bl', 'tl'])
 
@@ -476,7 +476,6 @@ function cleanCover(raw: unknown, cands: CoverCand[]): CoverSpec | null {
     y: int(s.y, COVER_Y_MIN, COVER_Y_MAX, COVER_Y),
     wm: cleanWm(s.wm),
     ...(s.font === 'tenor' ? { font: 'tenor' as const } : {}),
-    ...(s.cap === 'hand' ? { cap: 'hand' as const } : {}),
   }
 }
 

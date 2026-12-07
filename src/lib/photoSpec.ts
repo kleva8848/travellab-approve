@@ -1,7 +1,7 @@
 // Редактор тексту на фото поста (сет 5): спека render_params.photo_spec[media_id] і миттєве DOM-прев'ю.
 // Числа — копія server/typo.ts і server/overlay.ts specLayer: міняєш там — міняй тут (сервер малює фінал, DOM — лише поки сервер думає).
 
-export type SpecFont = 'cormorant' | 'tenor' | 'hand'
+export type SpecFont = 'jost' | 'cormorant' | 'tenor' | 'hand'
 // cap: 'upper' — капсом; 'hand' — велика рукописна перша літера заголовка (сет 6)
 export type SpecBlock = { role: 'kicker' | 'title'; text: string; font: SpecFont; size: number; lh: number; gold: number[]; cap?: 'upper' | 'hand' | null }
 export type PhotoSpec = { v: 1; x: number; y: number; w: number; veil: number | null; color: 'light' | 'dark'; blocks: SpecBlock[]; source: 'ira' | 'ai' }
@@ -9,6 +9,8 @@ export type PhotoSpec = { v: 1; x: number; y: number; w: number; veil: number | 
 export type SpecFrame = { w: number; h: number; pad: number; inset: number }
 
 export const SPEC_FONT: Record<SpecFont, { name: string; family: string; weight: number; space: number; script: boolean; asc: number; desc: number }> = {
+  // Рішення Іри 07.12.2026: усі пости — Jost Light (файл /fonts/Jost-Light.ttf; і ї є ґ добудовані з Nunito Sans Light). Решта — лише для старих спек
+  jost: { name: 'Jost Light', family: '"Jost Light", sans-serif', weight: 300, space: 0.3, script: false, asc: 1.07, desc: 0.375 },
   cormorant: { name: 'Cormorant', family: '"Cormorant Garamond", serif', weight: 500, space: 0.234, script: false, asc: 0.924, desc: 0.287 },
   tenor: { name: 'Tenor', family: '"Tenor Sans", sans-serif', weight: 400, space: 0.35, script: false, asc: 0.92, desc: 0.25 },
   hand: { name: 'Рукописний', family: '"Marck Script", cursive', weight: 400, space: 0.48, script: true, asc: 0.864, desc: 0.385 },
@@ -21,9 +23,9 @@ export const capLetter = (text: string) => {
   const c = text.trimStart()[0]?.toUpperCase()
   return c && CAP_OK.has(c) ? c : null
 }
-export const capOf = (b: SpecBlock) => (b.cap === 'hand' && b.role === 'title' && !(SPEC_FONT[b.font] ?? SPEC_FONT.cormorant).script ? capLetter(b.text) : null)
+export const capOf = (b: SpecBlock) => (b.cap === 'hand' && b.role === 'title' && !(SPEC_FONT[b.font] ?? SPEC_FONT.jost).script ? capLetter(b.text) : null)
 export function capBox(titleFont: SpecFont, size: number, lh: number) {
-  const t = SPEC_FONT[titleFont] ?? SPEC_FONT.cormorant
+  const t = SPEC_FONT[titleFont] ?? SPEC_FONT.jost
   const c = SPEC_FONT[CAP.font]
   const cs = Math.round(size * CAP.scale)
   const mt = Math.round(((lh - t.asc - t.desc) / 2 + t.asc) * size + CAP.drop * size - ((1 - c.asc - c.desc) / 2 + c.asc) * cs)
@@ -66,7 +68,7 @@ export function blockLines(text: string): (Word[][] | null)[] {
 
 // Кегль / розрядка / відступ між словами в пікселях файлу
 export function blockLook(b: SpecBlock, f: SpecFrame) {
-  const font = SPEC_FONT[b.font] ?? SPEC_FONT.cormorant
+  const font = SPEC_FONT[b.font] ?? SPEC_FONT.jost
   const size = Math.max(8, Math.round(b.size * (f.w - 2 * f.pad)))
   const upper = !font.script && b.cap === 'upper'
   const track = upper ? TRACK_UPPER * size : 0
@@ -96,25 +98,25 @@ export type Preset = { kicker: Look | null; title: Look; caption: Look }
 export const STYLE_KEYS: StyleKey[] = ['hotel', 'thought', 'minimal']
 export const STYLE_NAME: Record<StyleKey, string> = { hotel: 'Готель', thought: 'Думка', minimal: 'Мінімал' }
 export const STYLE_HINT: Record<StyleKey, string> = {
-  hotel: 'Tenor Sans: надпис зверху + заголовок. Готель, трансфер, ціни',
-  thought: 'Cormorant + рукописна перша літера. Досвід, сім’я, думки',
+  hotel: 'Jost Light: надпис зверху + заголовок. Готель, трансфер, ціни',
+  thought: 'Jost Light: надпис зверху + заголовок. Досвід, сім’я, думки',
   minimal: 'Лише заголовок, без надпису зверху. Атмосферні фото',
 }
 export const PRESETS: Record<StyleKey, Preset> = {
   hotel: {
-    kicker: { font: 'tenor', size: 0.026, lh: 1.3, cap: 'upper' },
-    title: { font: 'tenor', size: 0.058, lh: 1.22, cap: null },
-    caption: { font: 'tenor', size: 0.043, lh: 1.22, cap: null },
+    kicker: { font: 'jost', size: 0.026, lh: 1.3, cap: 'upper' },
+    title: { font: 'jost', size: 0.058, lh: 1.22, cap: null },
+    caption: { font: 'jost', size: 0.043, lh: 1.22, cap: null },
   },
   thought: {
-    kicker: { font: 'tenor', size: 0.026, lh: 1.3, cap: 'upper' },
-    title: { font: 'cormorant', size: 0.0748, lh: 1.18, cap: 'hand' },
-    caption: { font: 'cormorant', size: 0.055, lh: 1.18, cap: null },
+    kicker: { font: 'jost', size: 0.026, lh: 1.3, cap: 'upper' },
+    title: { font: 'jost', size: 0.062, lh: 1.2, cap: null },
+    caption: { font: 'jost', size: 0.046, lh: 1.2, cap: null },
   },
   minimal: {
     kicker: null,
-    title: { font: 'cormorant', size: 0.062, lh: 1.2, cap: null },
-    caption: { font: 'cormorant', size: 0.05, lh: 1.2, cap: null },
+    title: { font: 'jost', size: 0.056, lh: 1.22, cap: null },
+    caption: { font: 'jost', size: 0.044, lh: 1.22, cap: null },
   },
 }
 

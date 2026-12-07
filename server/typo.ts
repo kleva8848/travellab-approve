@@ -6,10 +6,13 @@ import { join } from 'node:path'
 // воркер на VPS запускає його напряму через node (скрипт scripts/video_layers.mjs) без відносних імпортів.
 // Ті самі числа — у src/lib/photoSpec.ts (миттєве DOM-прев'ю в редакторі): змінюєш тут — міняй і там.
 
-export type SpecFont = 'cormorant' | 'tenor' | 'hand'
+export type SpecFont = 'jost' | 'cormorant' | 'tenor' | 'hand'
 // space — ширина пробілу (частка кегля) з TTF (cmap → hmtx), щоб відступ між словами-елементами = звичайний пробіл
 // asc / desc — hhea (= OS/2 typo) з TTF, частки кегля: де в рядку лежить базова лінія (для рукописної літери)
-export const FONT: Record<SpecFont, { name: string; file: string; weight: 400 | 500; space: number; script: boolean; asc: number; desc: number }> = {
+export const FONT: Record<SpecFont, { name: string; file: string; weight: 300 | 400 | 500; space: number; script: boolean; asc: number; desc: number }> = {
+  // Рішення Іри 07.12.2026: усі пости — Jost Light (Cormorant / Tenor / рукопис лишаються лише для старих збережених спек).
+  // У Jost немає українських і ї є ґ — у файлі вони добудовані з Nunito Sans Light під x-height Jost (server/fonts/Jost-Light.ttf)
+  jost: { name: 'Jost', file: 'Jost-Light.ttf', weight: 300, space: 0.3, script: false, asc: 1.07, desc: 0.375 },
   cormorant: { name: 'Cormorant Garamond', file: 'CormorantGaramond-Medium.ttf', weight: 500, space: 0.234, script: false, asc: 0.924, desc: 0.287 },
   tenor: { name: 'Tenor Sans', file: 'TenorSans-Regular.ttf', weight: 400, space: 0.35, script: false, asc: 0.92, desc: 0.25 },
   // тимчасова заміна Buongiorno Rastellino (сет 6) — безкоштовний Marck Script з кирилицею
@@ -31,7 +34,7 @@ export const capLetter = (text: string) => {
 // Коробка літери в рядку заголовка: базова лінія літери = базова лінія рядка + drop; від'ємний низ — щоб рядок не ставав вищим
 // (одна відстань між рядками — правило Іри), літера просто звисає на наступний рядок
 export function capBox(titleFont: SpecFont, size: number, lh: number) {
-  const t = FONT[titleFont] ?? FONT.cormorant
+  const t = FONT[titleFont] ?? FONT.jost
   const c = FONT[CAP.font]
   const cs = Math.round(size * CAP.scale)
   const mt = Math.round(((lh - t.asc - t.desc) / 2 + t.asc) * size + CAP.drop * size - ((1 - c.asc - c.desc) / 2 + c.asc) * cs)
@@ -45,7 +48,7 @@ export const TRACK_UPPER = 0.16
 // Одна відстань між блоками / абзацами — правило Іри: 16 px на 1080 (feedback 28.10–01.11)
 export const GAP = 16 / 1080
 
-let fonts: { name: string; data: Buffer; weight: 400 | 500; style: 'normal' }[] | null = null
+let fonts: { name: string; data: Buffer; weight: 300 | 400 | 500; style: 'normal' }[] | null = null
 export function loadFonts() {
   if (!fonts) {
     const dir = join(process.cwd(), 'server', 'fonts')
