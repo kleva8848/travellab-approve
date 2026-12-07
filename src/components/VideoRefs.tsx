@@ -77,7 +77,7 @@ export function VideoRefs({ refs, onChanged, onOpenVideo }: { refs: VideoRef[]; 
         <button className="btn sec mt-2" disabled={Boolean(busy)} onClick={() => fileRef.current?.click()}>Надіслати файл</button>
         <input ref={fileRef} type="file" accept="video/*" hidden onChange={(e) => { void pickFile(e.target.files); e.target.value = '' }} />
         {msg && <div className="mt-2 text-[13px] leading-snug">{msg}</div>}
-        <div className="mt-1.5 text-[12px] leading-snug" style={{ color: 'var(--hint)' }}>Instagram іноді не віддає відео за посиланням — тоді збережи рілс на телефон (або запиши екран) і натисни «Надіслати файл».</div>
+        <div className="mt-1.5 text-[12px] leading-snug" style={{ color: 'var(--hint)' }}>Якщо за посиланням не вийде — збережи відео на телефон (або запиши екран) і натисни «Надіслати файл». З YouTube одразу надсилай файлом.</div>
 
         {refs.map((r) => <RefRow key={r.id} r={r} onOpenVideo={onOpenVideo} act={act} />)}
       </div>
