@@ -123,14 +123,17 @@ export async function inquiryCounts(ids: string[]): Promise<Map<string, number> 
   return m
 }
 
+// Telegram і Threads вимкнено (08.12.2026): в апці лише Instagram. Повернути = додати платформу в список
+export const SHOWN_PLATFORMS = ['instagram']
+
 export async function loadQueue() {
   // + опубліковані за останні 30 днів — для календаря
   const since = new Date(Date.now() - PUBLISHED_DAYS * 864e5).toISOString()
   const missedFrom = addDays(kyivNow().date, -PUBLISHED_DAYS)
   const [r, pub, mis] = await Promise.all([
-    db().from('content_plan').select(PLAN_COLS).in('review_status', [...ACTIVE_STATUSES]),
-    db().from('content_plan').select(PLAN_COLS).eq('review_status', 'published').gte('published_at', since),
-    db().from('content_plan').select(PLAN_COLS).eq('review_status', 'missed').gte('scheduled_for', missedFrom),
+    db().from('content_plan').select(PLAN_COLS).in('review_status', [...ACTIVE_STATUSES]).in('platform', SHOWN_PLATFORMS),
+    db().from('content_plan').select(PLAN_COLS).eq('review_status', 'published').in('platform', SHOWN_PLATFORMS).gte('published_at', since),
+    db().from('content_plan').select(PLAN_COLS).eq('review_status', 'missed').in('platform', SHOWN_PLATFORMS).gte('scheduled_for', missedFrom),
   ])
   if (r.error) throw r.error
   if (pub.error) throw pub.error
@@ -289,7 +292,7 @@ export async function loadWeekPlan(week: number) {
   const from = addDays(today, -dow + 7 * week)
   const to = addDays(from, 6)
   // викладені в «План» не показуємо — вони вже зроблені й не займають місце
-  const r = await db().from('content_plan').select(PLAN_COLS).gte('scheduled_for', from).lte('scheduled_for', to).not('review_status', 'in', '(backlog,published)')
+  const r = await db().from('content_plan').select(PLAN_COLS).gte('scheduled_for', from).lte('scheduled_for', to).in('platform', SHOWN_PLATFORMS).not('review_status', 'in', '(backlog,published)')
   if (r.error) throw r.error
   const rows = sortPlan((r.data ?? []) as PlanRow[])
   const versionIds = rows.map((x) => x.current_version_id).filter(Boolean) as string[]

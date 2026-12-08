@@ -11,9 +11,7 @@ export type Filter = 'all' | 'telegram' | 'instagram' | 'threads'
 
 const FILTERS: { id: Filter; label: string }[] = [
   { id: 'all', label: 'Усі' },
-  { id: 'telegram', label: 'TG' },
   { id: 'instagram', label: 'IG' },
-  { id: 'threads', label: 'Threads' },
 ]
 
 // Фільтр платформи — один на «Сьогодні» і «Календар», вибір пам'ятаємо між відкриттями
@@ -32,6 +30,8 @@ export function saveFilter(f: Filter) {
 export const matchFilter = (f: Filter, q: QueueItem) => f === 'all' || q.platform === f
 
 export function PlatformFilter({ value, onChange }: { value: Filter; onChange: (f: Filter) => void }) {
+  // лише Instagram — перемикач платформ не потрібен (TG/Threads вимкнено 08.12.2026)
+  if (FILTERS.length <= 2) return null
   return (
     <div className="seg" style={{ gridTemplateColumns: `repeat(${FILTERS.length}, 1fr)` }}>
       {FILTERS.map((f) => (

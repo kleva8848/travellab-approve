@@ -116,7 +116,7 @@ async function voiceLink(id: string): Promise<string | null> {
 
 // Список на «Сьогодні»: усе, крім пропущених; мініатюри кадрів не підписуємо — там лише постер
 export async function listVideos() {
-  const r = await db().from('video_drafts').select(COLS).neq('status', 'skipped').order('created_at', { ascending: false }).limit(30)
+  const r = await db().from('video_drafts').select(COLS).neq('status', 'skipped').eq('platform', 'instagram').order('created_at', { ascending: false }).limit(30)
   if (r.error) throw r.error
   const rows = (r.data ?? []) as DraftRow[]
   const [urls, channel] = await Promise.all([sign(rows.map((d) => d.poster_path)), channelOn()])
