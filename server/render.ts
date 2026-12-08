@@ -2,9 +2,9 @@ import { createHash } from 'node:crypto'
 import sharp, { type OverlayOptions } from 'sharp'
 import { db, getSettings } from './http.js'
 import { calmZone, softVeil, type Band, type Zone } from './look.js'
-import { specLayer, textLayer, type PhotoSpec, type PhotoText, type SpecBlock } from './overlay.js'
+import { specLayer, swipeHint, textLayer, type PhotoSpec, type PhotoText, type SpecBlock } from './overlay.js'
 import { isStyle, loadPresets, pickStyle, PRESETS, STYLE_KEYS, type Preset, type StyleKey, type VisualStyle } from './presets.js'
-import { FONT, wordCount } from './typo.js'
+import { FONT, GAP, wordCount } from './typo.js'
 import { addWatermark, watermarkTag, type WmKind } from './watermark.js'
 
 const BUCKET = 'post-media'
@@ -59,11 +59,11 @@ export async function base(src: Buffer, platform: string, edit: PhotoEdit = {}, 
 
 // spec — текст Іри з редактора (photo_spec): замість тексту агента, будь-де на фото, вуаль іде за блоком.
 // look — шрифтова пара поста (сет 6, server/presets.ts) для тексту агента; null — старий вигляд (classic)
-export async function frame(src: Buffer, platform: string, text?: PhotoText | null, hint?: string | null, edit: PhotoEdit = {}, wm: WmKind | null = null, spec?: PhotoSpec | null, look?: Preset | null): Promise<Buffer> {
-  return compose(await base(src, platform, edit), text, hint, edit, wm, spec, look)
+export async function frame(src: Buffer, platform: string, text?: PhotoText | null, hint?: string | null, edit: PhotoEdit = {}, wm: WmKind | null = null, spec?: PhotoSpec | null, look?: Preset | null, swipe = false): Promise<Buffer> {
+  return compose(await base(src, platform, edit), text, hint, edit, wm, spec, look, swipe)
 }
 
-export async function compose(b: Base, text: PhotoText | null | undefined, hint: string | null | undefined, edit: PhotoEdit, wm: WmKind | null, spec?: PhotoSpec | null, look?: Preset | null): Promise<Buffer> {
+export async function compose(b: Base, text: PhotoText | null | undefined, hint: string | null | undefined, edit: PhotoEdit, wm: WmKind | null, spec?: PhotoSpec | null, look?: Preset | null, swipe = false): Promise<Buffer> {
   const { w, h, pad, inset, iw, ih, crop } = b
   if (edit.text === 'off') { text = null; spec = null }
   if (edit.text === 'top' || edit.text === 'bottom') hint = edit.text
@@ -72,18 +72,20 @@ export async function compose(b: Base, text: PhotoText | null | undefined, hint:
   let layer: Buffer | null
   if (spec) {
     layer = await specLayer(w, h, spec, pad, inset)
+    if (swipe) layer = await withSwipe(layer, w, h, pad, inset, spec.color)
     zone = layer ? { zone: spec.y < 0.5 ? 'top' : 'bottom', text: spec.color, source: 'hint' } : null
     toned = softVeil(crop, iw, ih, zone, undefined, undefined, layer ? await textBand(layer, w, h, pad) : null, edit.look !== 'none', { bright: edit.bright, free: { strength: spec.veil } })
   } else if (look && text?.title) {
     // Текст агента шрифтовою парою поста: той самий шар, що в редакторі Іри; вуаль — як у старого тексту агента (від краю)
     const a = await agentSpec(b, text, hint, edit, look)
-    layer = a.layer
+    layer = swipe ? await withSwipe(a.layer, w, h, pad, inset, a.zone.text) : a.layer
     zone = a.zone
     toned = softVeil(crop, iw, ih, zone, undefined, undefined, layer ? await textBand(layer, w, h, pad) : null, edit.look !== 'none', { veil: edit.veil, bright: edit.bright })
   } else {
     zone = text?.title ? await calmZone(await sharp(crop, { raw: { width: iw, height: ih, channels: 3 } }).png().toBuffer(), hint) : null
     // Текст рендеримо першим: його рядки = смуга, яку вуаль має накрити повністю
     layer = zone && text ? await textLayer(w, h, text, zone, pad, inset, { size: edit.size, width: edit.width }) : null
+    if (swipe && zone) layer = await withSwipe(layer, w, h, pad, inset, zone.text)
     toned = softVeil(crop, iw, ih, zone, undefined, undefined, layer ? await textBand(layer, w, h, pad) : null, edit.look !== 'none', { veil: edit.veil, bright: edit.bright })
   }
   let img = sharp(toned, { raw: { width: iw, height: ih, channels: 3 } }).extend({ top: pad, bottom: pad, left: pad, right: pad, background: '#ffffff' })
@@ -103,6 +105,7 @@ export type VideoSlideParams = {
   edit?: PhotoEdit
   wm?: WmKind | null
   look?: Preset | null
+  swipe?: boolean // слайд 1 каруселі з >1 слайдів: «гортай →» під текстом
 }
 export type VideoSlideLayers = { frame: Buffer; veil: Buffer; geo: { w: number; h: number; pad: number; iw: number; ih: number; crop: 'centre' | 'north' | 'south' }; preview: Buffer }
 
@@ -122,18 +125,20 @@ export async function videoSlideLayers(poster: Buffer, platform: string, params:
   let adj: { veil?: 'more' | 'less'; bright?: 'up' | 'down'; free?: { strength: number | null } }
   if (spec) {
     layer = await specLayer(w, h, spec, pad, inset)
+    if (params.swipe) layer = await withSwipe(layer, w, h, pad, inset, spec.color)
     zone = layer ? { zone: spec.y < 0.5 ? 'top' : 'bottom', text: spec.color, source: 'hint' } : null
     band = layer ? await textBand(layer, w, h, pad) : null
     adj = { bright: edit.bright, free: { strength: spec.veil } }
   } else if (params.look && text?.title) {
     const a = await agentSpec(b, text, hint, edit, params.look)
-    layer = a.layer
+    layer = params.swipe ? await withSwipe(a.layer, w, h, pad, inset, a.zone.text) : a.layer
     zone = a.zone
     band = layer ? await textBand(layer, w, h, pad) : null
     adj = { veil: edit.veil, bright: edit.bright }
   } else {
     zone = text?.title ? await calmZone(await sharp(crop, { raw: { width: iw, height: ih, channels: 3 } }).png().toBuffer(), hint) : null
     layer = zone && text ? await textLayer(w, h, text, zone, pad, inset, { size: edit.size, width: edit.width }) : null
+    if (params.swipe && zone) layer = await withSwipe(layer, w, h, pad, inset, zone.text)
     band = layer ? await textBand(layer, w, h, pad) : null
     adj = { veil: edit.veil, bright: edit.bright }
   }
@@ -173,6 +178,20 @@ export async function videoSlideLayers(poster: Buffer, platform: string, params:
   return { frame, veil, geo: { w, h, pad, iw, ih, crop: edit.crop as 'centre' | 'north' | 'south' }, preview }
 }
 
+// «гортай →» під блоком тексту на відстані GAP (одна відстань), по центру. Знизу нема місця (текст внизу кадру) → над блоком.
+// Малюємо ПЕРЕД вуаллю, тож смуга вуалі накриває і підказку
+async function withSwipe(layer: Buffer | null, w: number, h: number, pad: number, inset: number, color: 'light' | 'dark'): Promise<Buffer | null> {
+  if (!layer) return layer
+  const r = await rows(layer, w, h)
+  if (!r) return layer
+  const hint = await swipeHint(w, pad, color)
+  const gap = Math.round(w * GAP)
+  let top = r.y1 + gap
+  if (top + hint.h > h - pad - inset - Math.round(h * 0.03)) top = r.y0 - gap - hint.h
+  top = Math.max(pad + inset, top)
+  return sharp(layer).composite([{ input: hint.png, left: Math.round((w - hint.w) / 2), top }]).png().toBuffer()
+}
+
 // Перший і останній рядок з непрозорими пікселями шару тексту → у координатах фото без рамки
 async function textBand(layer: Buffer, w: number, h: number, pad: number): Promise<Band | null> {
   const r = await rows(layer, w, h)
@@ -190,20 +209,36 @@ async function rows(layer: Buffer, w: number, h: number): Promise<Band | null> {
   return y0 < 0 ? null : { y0, y1 }
 }
 
-type Overlay = PhotoText & { zone_hint?: string | null; for_text: string; media_id: string }
+// Текст на фото = продовження тексту поста (08.12): один запит role=story на всю карусель → render_params.photo_story.
+// for_text — нормалізований хеш тексту поста, для якого агент писав (різниця лише в пробілах/розділових не рахується);
+// media_key — порядок слайдів у запиті; fixed_ids — слайди Іри, які агент не чіпав; items — за media_id (не за номером)
 type Caption = { title: string; zone_hint: string | null }
-type Captions = { for_text: string; media_key: string; items: (Caption | null)[] }
+export type PhotoStory = {
+  for_text: string; media_key: string; fixed_ids: string[]
+  cover: { title: string; kicker?: string; zone_hint: string | null } | null
+  items: Record<string, Caption>
+  cover_cta: string; lint: string[]; attempts: number; at: string
+  stale?: boolean // n8n не відповів: лишились старі підписи, вони можуть не відповідати новому тексту
+  failed_for?: string // хеш тексту, для якого n8n не відповів: на кожному рендері не повторюємо
+  updated?: boolean // підписи оновлено під нову правку тексту поста → позначка + «повернути попередній»
+  reverted?: boolean
+}
+export type StoryNote = { stale: boolean; updated: boolean; lint: string[]; can_revert: boolean; reverted: boolean }
+const hasContent = (s: PhotoStory | undefined | null): s is PhotoStory => Boolean(s && (s.cover?.title || Object.keys(s.items ?? {}).length))
+const normHash = (t: string) => createHash('sha1').update(t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '')).digest('hex').slice(0, 12)
 
 // Виклик n8n «Photo text». null — n8n не налаштований / не відповів (фото все одно підуть: м'яко + рамка)
 async function photoHook(body: Record<string, unknown>, timeoutMs: number): Promise<Record<string, unknown> | null> {
   const secret = process.env.N8N_WEBHOOK_SECRET
-  const s = await getSettings(['n8n_webhook_base'])
+  const s = await getSettings(['n8n_webhook_base', 'photo_text_path'])
   const base = typeof s.n8n_webhook_base === 'string' ? s.n8n_webhook_base.replace(/\/$/, '') : ''
   if (!base || !secret) return null
   const ctrl = new AbortController()
   const timer = setTimeout(() => ctrl.abort(), timeoutMs)
   try {
-    const r = await fetch(`${base}/travellab-photo-text`, {
+    // photo_text_path у settings — лише на час тесту (вебхук тестової копії travellab-photo-text-v2); дефолт — прод WF-049
+    const path = [process.env.PHOTO_TEXT_PATH, s.photo_text_path].find((x): x is string => typeof x === 'string' && /^[\w-]+$/.test(x)) ?? 'travellab-photo-text'
+    const r = await fetch(`${base}/${path}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-TL-Secret': secret },
       body: JSON.stringify(body),
@@ -225,25 +260,37 @@ const sign = async (path: string) => {
 
 type PostInfo = { text: string; platform: string; hotel: string | null }
 
-// Заголовок на перше фото (обкладинка): {kicker, title, zone}
-async function coverText(post: PostInfo, mediaId: string, storagePath: string, forText: string): Promise<Overlay | null> {
-  const j = await photoHook({ role: 'cover', ...post, image_url: await sign(storagePath) }, 15000)
-  const title = String(j?.title ?? '').trim()
-  if (!title) return null
-  return { title, kicker: String(j?.kicker ?? '').trim() || undefined, zone_hint: (j?.zone as string | null) ?? null, for_text: forText, media_id: mediaId }
+type StoryIn = { id: string; path: string; video: boolean; fixed: string | null }
+type StoryGot = Pick<PhotoStory, 'cover' | 'items' | 'cover_cta' | 'lint' | 'attempts'>
+
+// Один запит на всю карусель: фото й відео-постери по черзі; слайди Іри — fixed (агент їх не переписує)
+async function requestStory(post: PostInfo, slides: StoryIn[]): Promise<StoryGot | null> {
+  const urls = await Promise.all(slides.map((x) => sign(x.path)))
+  const j = await photoHook({ role: 'story', ...post, slides: slides.map((x, i) => ({ image_url: urls[i], ...(x.video ? { video: true } : {}), ...(x.fixed ? { fixed: x.fixed } : {}) })) }, 45000)
+  if (!j || !Array.isArray(j.slides)) return null
+  const str = (v: unknown) => String(v ?? '').trim()
+  const c = j.cover as { title?: string; kicker?: string; zone?: string | null } | null
+  const cover = !slides[0].fixed && str(c?.title) ? { title: str(c?.title), ...(str(c?.kicker) ? { kicker: str(c?.kicker) } : {}), zone_hint: c?.zone ?? null } : null
+  const items: Record<string, Caption> = {}
+  slides.forEach((x, i) => {
+    if (i === 0 || x.fixed) return
+    const e = (j.slides as { title?: string; zone?: string | null }[])[i - 1]
+    if (str(e?.title)) items[x.id] = { title: str(e?.title), zone_hint: e?.zone ?? null }
+  })
+  if (!cover && !Object.keys(items).length) return null
+  return { cover, items, cover_cta: str(j.cover_cta), lint: Array.isArray(j.lint) ? (j.lint as unknown[]).map(str).filter(Boolean).slice(0, 8) : [], attempts: Number(j.attempts) || 1 }
 }
 
-// Підписи на фото 2–10 каруселі — одним запитом, щоб агент бачив усю карусель і не повторювався
-async function captionTexts(post: PostInfo, slides: { id: string; path: string }[], forText: string, key: string): Promise<Captions | null> {
-  const urls = await Promise.all(slides.map((x) => sign(x.path)))
-  const j = await photoHook({ role: 'captions', ...post, image_urls: urls }, 25000)
-  const list = Array.isArray(j?.captions) ? (j!.captions as { title?: string; zone?: string | null }[]) : null
-  if (!list?.length) return null
-  const items = slides.map((_, i) => {
-    const title = String(list[i]?.title ?? '').trim()
-    return title ? { title, zone_hint: list[i]?.zone ?? null } : null
-  })
-  return { for_text: forText, media_key: key, items }
+// Правка тексту поста може прийти двічі поспіль: відповідь агента кладемо лише в ту версію, чий текст ще збігається з тим, для якого писали
+async function saveStory(planId: string, versionId: string, forText: string, patch: Record<string, unknown>): Promise<void> {
+  const cp = await db().from('content_plan').select('current_version_id').eq('id', planId).maybeSingle()
+  if (cp.error) throw cp.error
+  const id = cp.data?.current_version_id ?? versionId
+  const v = await db().from('post_versions').select('id, text, render_params').eq('id', id).maybeSingle()
+  if (v.error) throw v.error
+  if (!v.data || normHash(String(v.data.text ?? '')) !== forText) return // застаріла відповідь — відкидаємо
+  const r = await db().from('post_versions').update({ render_params: { ...((v.data.render_params as Record<string, unknown>) ?? {}), ...patch } }).eq('id', v.data.id)
+  if (r.error) throw r.error
 }
 
 export type RenderedFile = { name: string; buf: Buffer; video?: boolean }
@@ -251,16 +298,19 @@ export type RenderedFile = { name: string; buf: Buffer; video?: boolean }
 type Rendered = { text: string; platform: string; files: RenderedFile[]; photo_text: string | null; pending: number; failed: string | null }
 // Відео-слайд (SQL 028): src = постер (по ньому рахуємо зону тексту), file = нормалізований mp4, key = ключ готового рендеру
 type SlideVideo = { file: string; key: string; platform: 'instagram' | 'telegram'; params: VideoSlideParams & { first: boolean } }
-type Slide = { id: string; i: number; src: string; path: string; text: (PhotoText & { zone_hint?: string | null }) | null; spec: PhotoSpec | null; look: Preset | null; video?: SlideVideo }
+type Slide = { id: string; i: number; src: string; path: string; swipe?: boolean; text: (PhotoText & { zone_hint?: string | null }) | null; spec: PhotoSpec | null; look: Preset | null; video?: SlideVideo }
 type VideoMeta = { status: string | null; error: string | null; dur: number | null; poster: string | null; file: string | null }
-type Prepared = { planId: string; videos: Map<string, VideoMeta>; ids: string[]; text: string; platform: string; versionNo: number; edits: Record<string, PhotoEdit>; wm: WmKind | null; wmStory: WmKind | null; first: string | undefined; slides: Slide[]; cover: (PhotoText & { zone_hint?: string | null }) | null; style: VisualStyle; presets: Record<StyleKey, Preset> }
+type Prepared = { planId: string; videos: Map<string, VideoMeta>; ids: string[]; text: string; platform: string; versionNo: number; edits: Record<string, PhotoEdit>; wm: WmKind | null; wmStory: WmKind | null; first: string | undefined; slides: Slide[]; cover: (PhotoText & { zone_hint?: string | null }) | null; style: VisualStyle; presets: Record<StyleKey, Preset>; storyNote: StoryNote | null }
 
 // Кеш експорту по слайду: ім'я файлу = хеш (фото + текст на ньому + правки + знак + платформа). Одна правка перемальовує лише свій слайд,
 // а не всі 10; правка тексту поста не чіпає фото (текст на фото не залежить від тексту поста)
 // Спека Іри (photo_spec) — у хеші лише якщо є: старі слайди без неї зберігають свої імена файлів (кеш не злітає).
 // Шрифтова пара (сет 6) — теж лише якщо є: classic-слайди лишають свої файли; «Запам'ятати для всіх» перемальовує пости цього стилю
-const slideHash = (platform: string, tag: string, s: { id: string; text: unknown; spec?: PhotoSpec | null; look?: Preset | null }, edit: PhotoEdit | undefined) =>
-  createHash('sha1').update(JSON.stringify(s.spec ? [REV, platform, tag, s.id, s.spec, edit ?? null] : s.look ? [REV, platform, tag, s.id, s.text, edit ?? null, s.look] : [REV, platform, tag, s.id, s.text, edit ?? null])).digest('hex').slice(0, 16)
+const slideHash = (platform: string, tag: string, s: { id: string; text: unknown; spec?: PhotoSpec | null; look?: Preset | null; swipe?: boolean }, edit: PhotoEdit | undefined) => {
+  const a: unknown[] = s.spec ? [REV, platform, tag, s.id, s.spec, edit ?? null] : s.look ? [REV, platform, tag, s.id, s.text, edit ?? null, s.look] : [REV, platform, tag, s.id, s.text, edit ?? null]
+  if (s.swipe) a.push('swipe1') // «гортай →» на слайді 1: лише в хеші, якщо є — старі файли лишаються з кешу
+  return createHash('sha1').update(JSON.stringify(a)).digest('hex').slice(0, 16)
+}
 const exportPath = (planId: string, hash: string) => `exports/${planId}/${REV}_${hash}.jpg`
 
 // Усе потрібне для рендеру БЕЗ малювання: версія, фото, тексти на фото (кеш за media_id; Іра-текст агент не перебиває)
@@ -292,12 +342,19 @@ async function prepare(planId: string): Promise<Prepared> {
   const edits = (params.photo_edits as Record<string, PhotoEdit> | undefined) ?? {}
   const specs = (params.photo_spec as Record<string, PhotoSpec> | undefined) ?? {}
   const withPath = ids.filter((id) => pathOf.get(id))
-  const first = withPath[0]
-  const rest = [...new Set(withPath.slice(1))]
-  // Текст на фото прив'язаний до фото (media_id), а не до тексту поста: правка тексту поста заголовок на фото не міняє.
-  // Якщо на слайді є текст Іри (або вона його вимкнула) — агента (WF-049) для цього слайда не кличемо
-  // Спека Іри з редактора (source 'ira') — теж «свій» текст: агент цей слайд не перегенеровує ніколи
+  const order = [...new Set(withPath)]
+  const first = order[0]
+  const rest = order.slice(1)
+  // Слайд Іри (її текст, «без тексту» або спека з редактора) — «свій»: агент його не переписує й не перегенеровує ніколи
   const own = (id: string) => edits[id]?.title !== undefined || edits[id]?.text === 'off' || Boolean(specs[id])
+  const fixedOf = (id: string): string | null => {
+    const e = edits[id]
+    const sp = specs[id]
+    if (e?.text === 'off') return '(без тексту — Іра вимкнула)'
+    if (sp) return sp.blocks.map((x) => x.text.trim()).filter(Boolean).join(' / ') || '(без тексту — Іра вимкнула)'
+    if (e?.title !== undefined) return [e.kicker, e.title].filter(Boolean).join(' · ').trim() || '(без тексту — Іра вимкнула)'
+    return null
+  }
   // Шрифтова пара поста (сет 6): збережена → як є; нова → за рубрикою і запам'ятовуємо (пари не стрибають, якщо правила зміняться).
   // Пости, які Іра вже затвердила / виклала до сету 6, лишаються в старому вигляді
   const saved = params.visual_style
@@ -305,31 +362,60 @@ async function prepare(planId: string): Promise<Prepared> {
     : p.data.approved_at || p.data.published_at ? 'classic' : pickStyle(p.data.pillar as string | null, Boolean(p.data.hotel_id))
   const stylePatch: Record<string, unknown> = saved === style ? {} : { visual_style: style }
   const look = style === 'classic' ? null : presets[style]
-  let overlay: Overlay | null = null
-  let captions: Captions | null = null
+
+  // Текст на фото = продовження тексту поста. Агент (WF-049, role=story) кличеться лише коли треба:
+  //  · ще нема story для цієї версії / змінився склад чи порядок фото / слайд Іри став «агентським» (повернула текст агента);
+  //  · текст поста змінився (нормалізований хеш) — зазвичай це робить edit_text одразу при збереженні, тож на рендері вже готово.
+  // Затверджений / виложений пост не чіпаємо. n8n не відповів → лишаємо старі підписи + позначка stale (не мовчимо), повтор — лише на нову правку
+  const key = order.join(',')
+  const legacyCover = params.photo_text as { title?: string; kicker?: string; zone_hint?: string | null; media_id?: string } | undefined
+  const legacyCaps = params.photo_captions as { media_key?: string; items?: ({ title: string; zone_hint: string | null } | null)[] } | undefined
+  let story = params.photo_story as PhotoStory | undefined
+  let storyPrev = params.photo_story_prev as PhotoStory | undefined
+  const frozen = Boolean(p.data.approved_at || p.data.published_at)
   if (first && text.trim()) {
-    const h = p.data.hotel_id ? await db().from('hotels').select('name, country').eq('hotel_id', p.data.hotel_id).maybeSingle() : null
-    const post: PostInfo = { text, platform, hotel: h?.data ? [h.data.name, h.data.country].filter(Boolean).join(', ') : null }
-    const key = rest.join(',')
-    const forText = createHash('sha1').update(text).digest('hex').slice(0, 12)
-    const cachedCover = params.photo_text as Overlay | undefined
-    const cachedCaps = params.photo_captions as Captions | undefined
-    const coverOk = Boolean(cachedCover?.title && cachedCover.media_id === first)
-    const needCover = !coverOk && !own(first)
-    const needCaps = rest.length > 0 && !(cachedCaps?.media_key === key) && !rest.every(own)
-    const [cover, caps] = await Promise.all([
-      needCover ? coverText(post, first, pathOf.get(first)!, forText).catch(() => null) : coverOk ? cachedCover! : null,
-      needCaps ? captionTexts(post, rest.map((id) => ({ id, path: pathOf.get(id)! })), forText, key).catch(() => null) : cachedCaps?.media_key === key ? cachedCaps : null,
-    ])
-    overlay = cover
-    captions = rest.length ? caps : null
-    const patch: Record<string, unknown> = { ...stylePatch }
-    if (needCover && cover) patch.photo_text = cover
-    if (needCaps && caps) patch.photo_captions = caps
-    if (Object.keys(patch).length) await db().from('post_versions').update({ render_params: { ...params, ...patch } }).eq('id', v.data!.id)
+    const forText = normHash(text)
+    const need = !frozen && !order.every(own) && (
+      !story || story.media_key !== key
+      || (story.for_text !== forText && story.failed_for !== forText)
+      || order.some((id) => !own(id) && story!.fixed_ids?.includes(id)))
+    if (need) {
+      // Попередній варіант (для «повернути попередній»): поточна story, а для старих постів — їхні кешовані підписи
+      let prev: PhotoStory | undefined = hasContent(story) ? { ...story } : undefined
+      if (!prev && legacyCover?.title && legacyCover.media_id === first) {
+        const items: Record<string, Caption> = {}
+        rest.forEach((id, k) => { const c = legacyCaps?.media_key === rest.join(',') ? legacyCaps.items?.[k] : null; if (c?.title) items[id] = c })
+        prev = { for_text: 'legacy', media_key: key, fixed_ids: [], cover: { title: legacyCover.title, kicker: legacyCover.kicker, zone_hint: legacyCover.zone_hint ?? null }, items, cover_cta: '', lint: [], attempts: 0, at: '' }
+      }
+      const h = p.data.hotel_id ? await db().from('hotels').select('name, country').eq('hotel_id', p.data.hotel_id).maybeSingle() : null
+      const post: PostInfo = { text, platform, hotel: h?.data ? [h.data.name, h.data.country].filter(Boolean).join(', ') : null }
+      const got = await requestStory(post, order.map((id) => ({ id, path: pathOf.get(id)!, video: videos.has(id), fixed: fixedOf(id) }))).catch(() => null)
+      const patch: Record<string, unknown> = { ...stylePatch }
+      if (got) {
+        const textChanged = Boolean(prev && prev.for_text && prev.for_text !== 'legacy' && prev.for_text !== forText)
+        story = { ...got, for_text: forText, media_key: key, fixed_ids: order.filter(own), at: new Date().toISOString(), ...(textChanged ? { updated: true } : {}) }
+        if (prev) { storyPrev = { ...prev, stale: undefined, failed_for: undefined, updated: undefined, reverted: undefined }; patch.photo_story_prev = storyPrev }
+        patch.photo_story = story
+      } else {
+        story = { ...(story ?? { for_text: '', media_key: key, fixed_ids: [], cover: null, items: {}, cover_cta: '', lint: [], attempts: 0, at: '' }), failed_for: forText, stale: true }
+        patch.photo_story = story
+      }
+      await saveStory(planId, v.data!.id as string, forText, patch)
+    } else if (Object.keys(stylePatch).length && v.data) {
+      await db().from('post_versions').update({ render_params: { ...params, ...stylePatch } }).eq('id', v.data.id)
+    }
   } else if (Object.keys(stylePatch).length && v.data) {
     await db().from('post_versions').update({ render_params: { ...params, ...stylePatch } }).eq('id', v.data.id)
   }
+  // Тексти агента: story, якщо вона для цього складу фото; інакше (затверджені до story / відео ще не готове) — старий кеш
+  const sUse = hasContent(story) && story!.media_key === key ? story! : null
+  const lcOk = !sUse && legacyCover?.title && legacyCover.media_id === first ? legacyCover : null
+  const lcapsOk = !sUse && legacyCaps?.media_key === rest.join(',') ? legacyCaps : null
+  const overlay: { title: string; kicker?: string; zone_hint?: string | null } | null = sUse ? sUse.cover : lcOk ? { title: lcOk.title!, kicker: lcOk.kicker, zone_hint: lcOk.zone_hint ?? null } : null
+  const captionOf = (id: string): Caption | null => sUse ? sUse.items[id] ?? null : lcapsOk?.items?.[rest.indexOf(id)] ?? null
+  const storyNote: StoryNote | null = story && (story.stale || story.updated || story.reverted || story.lint?.length)
+    ? { stale: Boolean(story.stale), updated: Boolean(story.updated), lint: story.lint ?? [], can_revert: Boolean(hasContent(storyPrev) && storyPrev.media_key === key && !frozen), reverted: Boolean(story.reverted) }
+    : null
   const tag = await watermarkTag()
   const wm: WmKind | null = !tag ? null : postWm(params.wm)
   const wmStory: WmKind | null = !tag ? null : 'wm2'
@@ -340,7 +426,7 @@ async function prepare(planId: string): Promise<Prepared> {
       const title = e.title ?? overlay?.title
       return title ? { title, kicker: e.kicker !== undefined ? e.kicker || undefined : overlay?.kicker, zone_hint: overlay?.zone_hint ?? null } : null
     }
-    const c = captions?.items[rest.indexOf(id)]
+    const c = captionOf(id)
     const title = e.title ?? c?.title
     return title ? { title, small: true, zone_hint: c?.zone_hint ?? null } : null
   }
@@ -351,22 +437,23 @@ async function prepare(planId: string): Promise<Prepared> {
     const t = textFor(id)
     const spec = specs[id] ?? null
     const sl = spec ? null : look
-    const h = slideHash(platform, `${tag}|${wm ?? ''}`, { id, text: t, spec, look: sl }, edits[id])
+    const swipe = order.length > 1 && id === first
+    const h = slideHash(platform, `${tag}|${wm ?? ''}`, { id, text: t, spec, look: sl, swipe }, edits[id])
     const vm = videos.get(id)
     if (vm?.file) {
       // Ключ рендеру відео: той самий принцип, що кеш фото — змінила текст / знак / правки → новий ключ → воркер робить новий рендер
       const vplat = platform === 'telegram' ? 'telegram' : 'instagram'
       const key = createHash('sha1').update(`${REV}|video|${vplat}|${id}|${h}`).digest('hex')
-      slides.push({ id, i, src, text: t, spec, look: sl, path: '', video: { file: vm.file, key, platform: vplat, params: { first: id === first, text: t, spec, edit: edits[id] ?? {}, wm, look: sl } } })
+      slides.push({ id, i, src, text: t, spec, look: sl, path: '', video: { file: vm.file, key, platform: vplat, params: { first: id === first, text: t, spec, edit: edits[id] ?? {}, wm, look: sl, ...(swipe ? { swipe: true } : {}) } } })
       return
     }
-    slides.push({ id, i, src, text: t, spec, look: sl, path: exportPath(planId, h) })
+    slides.push({ id, i, src, text: t, spec, look: sl, swipe, path: exportPath(planId, h) })
   })
   const fs = first ? specs[first] : undefined
   const cover = !first || edits[first]?.text === 'off' ? null
     : fs ? (() => { const t = fs.blocks.find((b) => b.role === 'title')?.text.trim(); return t ? { title: t, kicker: fs.blocks.find((b) => b.role === 'kicker')?.text.trim() || undefined } : null })()
       : textFor(first)
-  return { planId, videos, ids, text, platform, versionNo: Number(p.data.version_no), edits, wm, wmStory, first, slides, cover, style, presets }
+  return { planId, videos, ids, text, platform, versionNo: Number(p.data.version_no), edits, wm, wmStory, first, slides, cover, style, presets, storyNote }
 }
 
 // Рендерить фото поточної версії поста; готовий слайд лежить у Storage `exports/<plan>/<REV>_<хеш>.jpg` — незмінений слайд береться з кешу
@@ -396,7 +483,7 @@ export async function render(planId: string, story?: number, pre?: Prepared, wit
       if (!hit.error) return { name, buf: Buffer.from(await hit.data.arrayBuffer()) }
       const dl = await db().storage.from(BUCKET).download(s.src)
       if (dl.error) throw dl.error
-      const out = await frame(Buffer.from(await dl.data.arrayBuffer()), pr.platform, s.text, s.text?.zone_hint, pr.edits[s.id], pr.wm, s.spec, s.look)
+      const out = await frame(Buffer.from(await dl.data.arrayBuffer()), pr.platform, s.text, s.text?.zone_hint, pr.edits[s.id], pr.wm, s.spec, s.look, s.swipe)
       const up = await db().storage.from(BUCKET).upload(s.path, out, { contentType: 'image/jpeg', upsert: true })
       if (up.error) throw up.error
       return { name, buf: out }
@@ -472,7 +559,7 @@ export type PreviewSlide =
 
 // Готовий вигляд поточної версії для апки: Іра одразу бачить фото так, як воно піде (рамка + обробка + текст).
 // Перемальовуються лише слайди, чий хеш змінився
-export async function previewUrls(planId: string): Promise<{ version_no: number; urls: (string | null)[]; slides: PreviewSlide[] }> {
+export async function previewUrls(planId: string): Promise<{ version_no: number; urls: (string | null)[]; slides: PreviewSlide[]; story: StoryNote | null }> {
   const pr = await prepare(planId)
   const order = pr.ids
   const photos = pr.slides.filter((s) => !s.video)
@@ -509,7 +596,35 @@ export async function previewUrls(planId: string): Promise<{ version_no: number;
     if (row?.status === 'error') return { kind: 'video', media_id: id, state: 'error', poster_url: rawPoster, url: null, dur: m.dur, error: RENDER_FAILED }
     return { kind: 'video', media_id: id, state: 'rendering', poster_url: rawPoster, url: null, dur: m.dur, error: null }
   })
-  return { version_no: pr.versionNo, urls: slides.map((x) => (x.kind === 'photo' ? x.url : x.state === 'ready' ? x.poster_url : null)), slides }
+  return { version_no: pr.versionNo, urls: slides.map((x) => (x.kind === 'photo' ? x.url : x.state === 'ready' ? x.poster_url : null)), slides, story: pr.storyNote }
+}
+
+// Правка тексту поста збережена (api/review.ts edit_text): оновлюємо текст агента на фото тут і тепер, а не на кожному рендері.
+// Той самий prepare(): він сам пропускає, якщо нормалізований хеш тексту не змінився, і не чіпає затверджений / виложений пост.
+// retry — Іра зберегла текст ще раз, а n8n минулого разу не відповів: знімаємо мітку збою й пробуємо знову
+export async function refreshPhotoStory(planId: string, retry = true): Promise<StoryNote | null> {
+  if (retry) {
+    const p = await db().from('content_plan').select('current_version_id').eq('id', planId).maybeSingle()
+    const v = p.data?.current_version_id ? await db().from('post_versions').select('id, render_params').eq('id', p.data.current_version_id).maybeSingle() : null
+    const rp = (v?.data?.render_params as Record<string, unknown> | null) ?? null
+    const st = rp?.photo_story as PhotoStory | undefined
+    if (v?.data && st?.failed_for) {
+      const { failed_for: _f, ...clean } = st
+      await db().from('post_versions').update({ render_params: { ...rp, photo_story: clean } }).eq('id', v.data.id)
+    }
+  }
+  return (await prepare(planId)).storyNote
+}
+
+// «Повернути попередній» / «Повернути оновлений»: міняє місцями photo_story ↔ photo_story_prev. Повертає нові render_params або null
+export function swapPhotoStory(params: Record<string, unknown>, text: string): Record<string, unknown> | null {
+  const cur = params.photo_story as PhotoStory | undefined
+  const prev = params.photo_story_prev as PhotoStory | undefined
+  if (!hasContent(prev)) return null
+  // Прив'язуємо до поточного тексту поста: інакше prepare побачив би чужий for_text і одразу перегенерував би (Іра обрала цей варіант)
+  const back = !cur?.reverted // зараз показано оновлений → вертаємо попередній; зараз попередній → вертаємо оновлений
+  const pinned: PhotoStory = { ...prev, for_text: normHash(text), stale: undefined, failed_for: undefined, updated: back ? undefined : true, reverted: back ? true : undefined }
+  return { ...params, photo_story: pinned, ...(cur ? { photo_story_prev: { ...cur, reverted: undefined, updated: undefined, stale: undefined, failed_for: undefined } } : {}) }
 }
 
 // «Спробувати ще» для відео: prep (media) або рендер → знову в чергу воркера
@@ -648,7 +763,8 @@ async function slideCtx(planId: string, mediaId: string) {
   const saved = ((params.photo_edits as Record<string, PhotoEdit> | undefined) ?? {})[mediaId] ?? {}
   // Відео: кроп лише за гравітацією (центр, якщо Іра не обрала) і без «тону» — як у воркері, щоб прев'ю = готовий кліп
   const edit: PhotoEdit = video ? { ...saved, crop: saved.crop ?? 'centre', look: 'none' } : saved
-  return { platform: String(p.data.platform), path, video, edit, wm: tag ? postWm(params.wm) : null, spec: ((params.photo_spec as Record<string, PhotoSpec> | undefined) ?? {})[mediaId] ?? null }
+  const swipe = ((v.data?.media_ids as string[] | null) ?? []).slice(0, 10).length > 1 && (v.data?.media_ids as string[])[0] === mediaId
+  return { swipe, platform: String(p.data.platform), path, video, edit, wm: tag ? postWm(params.wm) : null, spec: ((params.photo_spec as Record<string, PhotoSpec> | undefined) ?? {})[mediaId] ?? null }
 }
 
 const small = async (jpg: Buffer) => `data:image/jpeg;base64,${(await sharp(jpg).resize(PREVIEW_W).jpeg({ quality: 82 }).toBuffer()).toString('base64')}`
@@ -726,7 +842,7 @@ export async function photoPreview(planId: string, mediaId: string, raw: unknown
     custom: STYLE_KEYS.filter((k) => JSON.stringify(pr.presets[k]) !== JSON.stringify(PRESETS[k])),
   } : {}
   const [jpg, bg] = await Promise.all([
-    compose(b, null, null, { ...c.edit, text: undefined }, c.wm, spec).then(small),
+    compose(b, null, null, { ...c.edit, text: undefined }, c.wm, spec, null, c.swipe).then(small),
     withBg ? compose(b, null, null, { ...c.edit, text: 'off' }, null, null).then(small) : null,
   ])
   return { jpg, ...(bg ? { bg } : {}), spec, frame: { w: b.w, h: b.h, pad: b.pad, inset: b.inset }, saved: c.spec !== null, ...styles }

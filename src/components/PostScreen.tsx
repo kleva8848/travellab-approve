@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ApiError, getPost, hotelAction, reviewAction, type PhotoEdit, type PostDetail, type PostWm, type PreviewSlide, type Version } from '../lib/api'
+import { ApiError, getPost, hotelAction, reviewAction, type PhotoEdit, type PostDetail, type PostWm, type PreviewSlide, type StoryNote, type Version } from '../lib/api'
 import { probeClip, putClip } from '../lib/clip'
 import { prepareAll, uploadSequential, type PreparedPhoto } from '../lib/image'
 import type { PhotoSpec, StyleKey } from '../lib/photoSpec'
@@ -71,7 +71,7 @@ export function PostScreen({ id, index, total, doneIds, order, onBack, onNext, o
   const [uploading, setUploading] = useState(false)
   const [draft, setDraft] = useState<string | null>(null)
   // Готовий вигляд фото поточної версії (рамка + обробка + текст) — рендерить сервер
-  const [ready, setReady] = useState<{ version: string; key: string; urls: (string | null)[]; slides: PreviewSlide[] } | null>(null)
+  const [ready, setReady] = useState<{ version: string; key: string; urls: (string | null)[]; slides: PreviewSlide[]; story?: StoryNote | null } | null>(null)
   // Опитування готовності відео (кожні 5 с, максимум ~4 хв): далі «онови пізніше»
   const [pollGaveUp, setPollGaveUp] = useState(false)
   const [rendering, setRendering] = useState(false)
@@ -135,7 +135,7 @@ export function PostScreen({ id, index, total, doneIds, order, onBack, onNext, o
     let alive = true
     setRendering(true)
     reviewAction(post.plan.id, post.plan.version_no, 'preview')
-      .then((r) => { if (alive) { setReady({ version: curId, key: curKey, urls: r.urls ?? [], slides: r.slides ?? [] }); setPollGaveUp(false) } })
+      .then((r) => { if (alive) { setReady({ version: curId, key: curKey, urls: r.urls ?? [], slides: r.slides ?? [], story: r.story ?? null }); setPollGaveUp(false) } })
       .catch(() => { if (alive) setReady(null) }) // не вийшло — лишається сире фото, «Надіслати в чат» все одно оброблить
       .finally(() => { if (alive) setRendering(false) })
     return () => { alive = false }
@@ -156,7 +156,7 @@ export function PostScreen({ id, index, total, doneIds, order, onBack, onNext, o
       if (++tries > 48) { clearInterval(t); setPollGaveUp(true); return }
       busyNow = true
       reviewAction(planId, planVer, 'preview')
-        .then((r) => setReady((old) => (old && old.version === curId ? { ...old, urls: r.urls ?? old.urls, slides: r.slides ?? old.slides } : old)))
+        .then((r) => setReady((old) => (old && old.version === curId ? { ...old, urls: r.urls ?? old.urls, slides: r.slides ?? old.slides, story: r.story ?? old.story } : old)))
         .catch(() => null)
         .finally(() => { busyNow = false })
     }, POLL_MS)
@@ -170,7 +170,7 @@ export function PostScreen({ id, index, total, doneIds, order, onBack, onNext, o
   const status = post.plan.review_status
   const questions = status === 'published' || status === 'approved' ? [] : post.questions ?? []
 
-  const act = async (action: 'approve' | 'unapprove' | 'comment' | 'restore' | 'swap_photo' | 'upload_url' | 'add_photo' | 'send_to_chat' | 'edit_text' | 'publish' | 'unpublish' | 'reschedule' | 'skip' | 'unskip' | 'golden' | 'photo_edit' | 'send_story' | 'answer_data' | 'watermark' | 'photo_spec' | 'add_video' | 'remove_slide' | 'video_retry', extra = {}) => {
+  const act = async (action: 'approve' | 'unapprove' | 'comment' | 'restore' | 'swap_photo' | 'upload_url' | 'add_photo' | 'send_to_chat' | 'edit_text' | 'publish' | 'unpublish' | 'reschedule' | 'skip' | 'unskip' | 'golden' | 'photo_edit' | 'send_story' | 'answer_data' | 'watermark' | 'photo_spec' | 'add_video' | 'remove_slide' | 'video_retry' | 'story_revert', extra = {}) => {
     setBusy(true)
     try {
       const r = await reviewAction(post.plan.id, post.plan.version_no, action, extra)
@@ -297,7 +297,7 @@ export function PostScreen({ id, index, total, doneIds, order, onBack, onNext, o
     if (!r) return
     setToast(r.retried ? 'Пробую ще раз…' : 'Це відео вже в роботі')
     const p = await reviewAction(post.plan.id, post.plan.version_no, 'preview').catch(() => null)
-    if (p) setReady({ version: cur.id, key: (cur.media_ids ?? []).join(','), urls: p.urls ?? [], slides: p.slides ?? [] })
+    if (p) setReady({ version: cur.id, key: (cur.media_ids ?? []).join(','), urls: p.urls ?? [], slides: p.slides ?? [], story: p.story ?? null })
     setPollGaveUp(false)
   }
 
@@ -361,10 +361,11 @@ export function PostScreen({ id, index, total, doneIds, order, onBack, onNext, o
   const saveDraft = async () => {
     if (draft === null) return
     if (draft.trim() === (cur.text ?? '').trim()) return setDraft(null)
-    if (!(await act('edit_text', { text: draft }))) return
+    const r = await act('edit_text', { text: draft })
+    if (!r) return
     haptic('success')
     setDraft(null)
-    setToast('Збережено як нову версію')
+    setToast(r.story?.stale ? 'Збережено. Текст на фото може не відповідати новому тексту — перевір фото' : r.story?.updated ? 'Збережено. Текст на фото оновлено під твій пост' : 'Збережено як нову версію')
     await load()
     onChanged()
   }
@@ -378,6 +379,16 @@ export function PostScreen({ id, index, total, doneIds, order, onBack, onNext, o
     } catch {
       setToast('Не вдалося скопіювати — надішли в чат і скопіюй звідти')
     }
+  }
+
+  // «Повернути попередній» текст агента на фото (і назад «оновлений»)
+  const storyRevert = async () => {
+    const r = await act('story_revert')
+    if (!r) return
+    haptic('success')
+    setToast(ready?.story?.reverted ? 'Повернула оновлений текст на фото' : 'Повернула попередній текст на фото')
+    await load()
+    onChanged()
   }
 
   const sendToChat = async () => {
@@ -454,6 +465,7 @@ export function PostScreen({ id, index, total, doneIds, order, onBack, onNext, o
   const curVideo = Boolean(curMid && post.media[curMid]?.type === 'video')
   // Відео ще не готове (prep / рендер) або не вдалось — правок тексту на ньому поки нема
   const curVs = ready && ready.version === cur.id ? ready.slides[slide] : undefined
+  const storyNote = ready && ready.version === cur.id ? ready.story ?? null : null
   const curVideoReady = !curVideo || (curVs?.kind === 'video' && curVs.state === 'ready')
   const curEdit: PhotoEdit = (curMid && cur.render_params?.photo_edits?.[curMid]) || {}
   // Текст Іри з редактора на цьому фото — тоді «Текст вгору / вниз» не потрібні (текст стоїть, де вона поставила)
@@ -590,6 +602,17 @@ export function PostScreen({ id, index, total, doneIds, order, onBack, onNext, o
                 <Carousel key={shown.id} ids={shown.media_ids} media={post.media} onSlide={setSlide} start={view === 'new' ? slide : 0} ready={ready && (ready.version === shown.id || ready.key === (shown.media_ids ?? []).join(',')) ? ready.urls : undefined}
                   slides={ready && (ready.version === shown.id || ready.key === (shown.media_ids ?? []).join(',')) ? ready.slides : undefined}
                   onRemove={view === 'new' && !published && !busy && !uploading ? (i) => void removeSlide(i) : undefined} onRetry={(mid) => void retryVideo(mid)} />
+ {storyNote && (
+                  <div className="mt-1.5 text-[13px] leading-snug" style={{ color: storyNote.stale ? 'var(--warn)' : 'var(--hint)' }}>
+                    {storyNote.stale && <div>Текст на фото може не відповідати новому тексту поста — агент не відповів. Збережи текст ще раз, щоб спробувати знову, або поправ напис на фото сама.</div>}
+                    {!storyNote.stale && storyNote.reverted && <div>Повернула попередній текст на фото.</div>}
+                    {!storyNote.stale && storyNote.updated && !storyNote.reverted && <div>✦ Текст на фото оновлено під твій пост. Твої власні написи на фото не змінились.</div>}
+                    {!storyNote.stale && storyNote.lint.length > 0 && <div>Агент не певен в цьому: {storyNote.lint.slice(0, 2).join('; ')}. Глянь підписи.</div>}
+                    {storyNote.can_revert && view === 'new' && !published && (
+                      <button className="mt-1 underline" disabled={busy} onClick={() => void storyRevert()}>{storyNote.reverted ? 'Повернути оновлений' : 'Повернути попередній'}</button>
+                    )}
+                  </div>
+                )}
                 {pollGaveUp && <div className="mt-1.5 text-[13px]" style={{ color: 'var(--hint)' }}>Відео готується довше, ніж зазвичай — онови сторінку трохи згодом.</div>}
                 {rendering && shown.id === cur.id && !(ready && ready.version === cur.id) && (
                   <div className="mt-1.5 text-[13px]" style={{ color: 'var(--hint)' }}>Готую фото: рамка, обробка, текст…</div>

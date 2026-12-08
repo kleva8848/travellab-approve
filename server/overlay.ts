@@ -105,3 +105,27 @@ export async function specLayer(w: number, h: number, spec: PhotoSpec, frame: nu
   const svg = await satori(root as unknown as Parameters<typeof satori>[0], { width: w, height: h, fonts: loadFonts() })
   return sharp(Buffer.from(svg)).png().toBuffer()
 }
+
+// ───────────── Підказка «гортай →» на слайді 1 (сет «Текст на фото = продовження поста», крок В) ─────────────
+// Лише якщо слайдів > 1. По центру, під блоком тексту на відстані GAP (та сама одна відстань, 16 px на 1080), Jost Light, колір і тінь як у тексту.
+// У Jost Light немає символу «→» (satori його мовчки губить), тож стрілку малюємо SVG-лінією — тонкою, під вагу шрифту
+export async function swipeHint(w: number, frame: number, color: 'light' | 'dark'): Promise<{ png: Buffer; w: number; h: number }> {
+  const ink = color === 'dark' ? GRAPH : CREAM
+  const shadow = color === 'dark' ? 'none' : '0 1px 3px rgba(0,0,0,0.45), 0 2px 18px rgba(0,0,0,0.45)'
+  const size = Math.max(12, Math.round((w - 2 * frame) * 0.03))
+  const aw = Math.round(size * 1.7)
+  const ah = Math.round(size * 0.6)
+  const sw = Math.max(1.2, size * 0.055)
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${aw}" height="${ah}" viewBox="0 0 ${aw} ${ah}"><path d="M${sw} ${ah / 2}H${aw - sw}M${aw - ah * 0.5} ${sw}L${aw - sw} ${ah / 2}L${aw - ah * 0.5} ${ah - sw}" stroke="${ink}" stroke-width="${sw}" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>`
+  const arrow = { type: 'img', props: { width: aw, height: ah, src: `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`, style: { width: aw, height: ah, marginLeft: Math.round(size * 0.45) } } }
+  const f = FONT.jost
+  const W = Math.round(size * 8)
+  const H = Math.round(size * 2)
+  const root = el('div', { width: W, height: H, display: 'flex', alignItems: 'center', justifyContent: 'center', color: ink }, [
+    el('div', { fontFamily: f.name, fontWeight: f.weight, fontSize: size, lineHeight: 1, color: ink, textShadow: shadow }, 'гортай'),
+    arrow as unknown as El,
+  ])
+  const out = await satori(root as unknown as Parameters<typeof satori>[0], { width: W, height: H, fonts: loadFonts() })
+  const { data, info } = await sharp(Buffer.from(out)).png().trim().toBuffer({ resolveWithObject: true })
+  return { png: data, w: info.width, h: info.height }
+}
