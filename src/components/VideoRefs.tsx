@@ -8,7 +8,10 @@ import { Label } from './ui'
 // Відео-референс (SQL 029, Сет 3): Іра кидає посилання на чужий рілс (або сам файл) → агент повторює монтаж з її кадрів
 // (montage-test/video_refs.py, 1–3 хв) → чернетка з'являється у «Відео» вище; або каже простими словами, яких кадрів бракує.
 const REF_LIM = { minSec: 2, maxSec: 180, maxMb: 100 }
-const STEP: Record<string, string> = { download: 'Скачую відео…', analyze: 'Розбираю монтаж…', build: 'Збираю з твоїх кадрів…' }
+// Етапи воркера (video_refs.py): у черзі → скачую → розбираю → збираю → готово / бракує
+const STAGES = ['У черзі', 'Скачую', 'Розбираю', 'Збираю']
+const STAGE_AT: Record<string, number> = { download: 1, analyze: 2, build: 3 }
+const POLL_MS = 5000
 
 export function VideoRefs({ refs, onChanged, onOpenVideo }: { refs: VideoRef[]; onChanged: () => void; onOpenVideo: (id: string) => void }) {
   const [url, setUrl] = useState('')
@@ -17,11 +20,11 @@ export function VideoRefs({ refs, onChanged, onOpenVideo }: { refs: VideoRef[]; 
   const [msg, setMsg] = useState('')
   const fileRef = useRef<HTMLInputElement>(null)
 
-  // поки агент працює — оновлюємо список раз на 15 с
+  // поки агент працює — оновлюємо список раз на 5 с
   const pending = refs.some((r) => r.status === 'queued' || r.status === 'working')
   useEffect(() => {
     if (!pending) return
-    const t = setInterval(onChanged, 15000)
+    const t = setInterval(onChanged, POLL_MS)
     return () => clearInterval(t)
   }, [pending, onChanged])
 
@@ -30,7 +33,7 @@ export function VideoRefs({ refs, onChanged, onOpenVideo }: { refs: VideoRef[]; 
     haptic('success')
     setUrl('')
     setNote('')
-    setMsg('Прийняла — розберу й зберу з твоїх кадрів, зазвичай 2–3 хвилини')
+    setMsg('Прийняла ✓ Статус — нижче, у цій же картці. Зазвичай 2–3 хвилини, коли буде готово — напишу в Telegram.')
     onChanged()
   }
 
@@ -96,16 +99,33 @@ function RefRow({ r, onOpenVideo, act }: { r: VideoRef; onOpenVideo: (id: string
           {working ? (r.status === 'queued' ? 'у черзі' : 'працюю') : r.status === 'ready' ? 'готово' : r.status === 'gap' ? 'бракує кадрів' : 'не вийшло'}
         </span>
       </div>
-      {working && <div className="mt-1 text-[13px]" style={{ color: 'var(--hint)' }}>{STEP[r.step ?? ''] ?? 'Чекає своєї черги…'}</div>}
+      {working && <Progress r={r} />}
       {r.summary && <div className="mt-1 text-[13px] leading-snug" style={{ color: 'var(--hint)' }}>Що в референсі: {r.summary}{r.shots ? ` (${r.shots} кадрів за ${Math.round(r.dur ?? 0)} с)` : ''}</div>}
       {r.status === 'ready' && r.why && <div className="mt-1 text-[13px] leading-snug">{r.why}</div>}
       {r.need && <div className="mt-1 text-[13px] leading-snug">{r.status === 'ready' ? 'Щоб було ще ближче, закинь у 00_Inbox: ' : 'Бракує: '}{r.need}</div>}
       {r.status === 'gap' && <div className="mt-1 text-[12.5px] leading-snug" style={{ color: 'var(--hint)' }}>Закинь ці відео в Google Drive → Travel lab → 00_Inbox, через ~30 хв натисни «Спробувати ще».</div>}
       {r.error && <div className="mt-1 text-[13px] leading-snug">{r.error}</div>}
+      {r.status === 'ready' && r.draft_id && <button className="btn mt-2" onClick={() => { haptic('tap'); onOpenVideo(r.draft_id!) }}>▶ Подивитись рілс</button>}
       <div className="mt-1.5 flex gap-3 text-[13px]">
-        {r.status === 'ready' && r.draft_id && <button className="font-semibold" onClick={() => { haptic('tap'); onOpenVideo(r.draft_id!) }}>Відкрити відео ›</button>}
         {(r.status === 'gap' || r.status === 'error') && r.url && <button className="font-semibold" onClick={() => act('ref_retry', r.id)}>Спробувати ще</button>}
         {!working && <button style={{ color: 'var(--hint)' }} onClick={() => act('ref_hide', r.id)}>Прибрати</button>}
+      </div>
+    </div>
+  )
+}
+
+// Етапи: пройдені — акцентом, поточний — жирно; під ними скільки минуло й скільки зазвичай
+function Progress({ r }: { r: VideoRef }) {
+  const at = r.status === 'queued' ? 0 : STAGE_AT[r.step ?? ''] ?? 1
+  const min = Math.max(0, Math.floor((Date.now() - new Date(r.created_at).getTime()) / 60000))
+  return (
+    <div className="mt-2">
+      <div className="flex gap-1">
+        {STAGES.map((_, i) => <span key={i} className="h-1 flex-1 rounded-full" style={{ background: i <= at ? 'var(--accent, #B8975A)' : 'var(--line)', opacity: i === at ? 1 : i < at ? .6 : 1 }} />)}
+      </div>
+      <div className="mt-1 flex items-center justify-between text-[12.5px]" style={{ color: 'var(--hint)' }}>
+        <span><b style={{ color: 'inherit' }}>{at + 1}/{STAGES.length} · {STAGES[at]}</b>{at === 0 ? ' — починаю за кілька секунд' : '…'}</span>
+        <span>{min < 1 ? 'щойно' : `${min} хв`} · зазвичай 2–3 хв</span>
       </div>
     </div>
   )

@@ -171,6 +171,7 @@ function Videos({ items, onOpen, onPosted }: { items: VideoCard[]; onOpen: (id: 
             </span>
             <b className="mt-1.5 block text-[13px] leading-tight">{v.name}</b>
             <span className="text-[12px]" style={{ color: 'var(--hint)' }}>{[v.scheduled_for && `на ${slotDay(v.scheduled_for)}`, v.place].filter(Boolean).join(' · ')}</span>
+            {v.ref_label && <span className="mt-0.5 block text-[11.5px] leading-tight" style={{ color: 'var(--hint)' }}>🎞 з референсу «{v.ref_label}»</span>}
           </button>
           {v.status === 'approved' && v.ready && !v.remounting && <div className="mt-1.5"><PublishedButton onClick={() => onPosted(v)} /></div>}
           </div>

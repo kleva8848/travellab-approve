@@ -29,7 +29,7 @@ type DraftRow = {
   remount: Remount | null
   montage: Montage | null
   // публікація (сет 7, SQL 022, server/video_publish.ts)
-  caption: string | null; auto?: { why?: string; variants?: { hook?: string[]; closing?: string[] } } | null; nomusic_path: string | null; delivered_at: string | null; published_at: string | null
+  caption: string | null; auto?: { why?: string; ref_label?: string; variants?: { hook?: string[]; closing?: string[] } } | null; nomusic_path: string | null; delivered_at: string | null; published_at: string | null
   published_ref: { via?: string; posted_via?: string } | null
   // окрема обкладинка (SQL 025): що намальовано + чисті кадри-кандидати (montage-test/cover.py)
   cover_spec: CoverSpec | null; cover_cands: CoverCand[] | null
@@ -126,6 +126,7 @@ export async function listVideos() {
       id: v.id, name: v.name, format: v.format, platform: v.platform, place: v.place, dur: v.dur, poster: v.poster, status: v.status, scheduled_for: v.scheduled_for,
       ready: Boolean(v.final), remounting: v.remount?.state === 'queued' || v.remount?.state === 'running',
       dest: v.dest, delivered_at: v.delivered_at, published_at: v.published_at,
+      ref_label: typeof d.auto?.ref_label === 'string' ? d.auto.ref_label : null,   // «з референсу …» (video_refs.py)
     }
   })
 }
