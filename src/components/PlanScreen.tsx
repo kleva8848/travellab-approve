@@ -19,7 +19,7 @@ const STATUS: Record<string, { label: string; cls: string }> = {
   planned: { label: 'ще не написано', cls: '' },
   generating: { label: 'агент пише', cls: '' },
   regenerating: { label: 'агент переписує', cls: '' },
-  needs_data: { label: 'потрібна відповідь', cls: 'warn' },
+  needs_data: { label: 'ще не написано', cls: '' },
   ready_for_review: { label: 'на перегляд', cls: 'warn' },
   changes_requested: { label: 'правка в роботі', cls: '' },
   approved: { label: 'затверджено', cls: 'okc' },
@@ -98,7 +98,7 @@ export function PlanScreen({ onOpen, onChanged }: { onOpen: (id: string) => void
   const row = (q: PlanItem, i: number) => {
     const plat = PLATFORM[q.platform] ?? { name: q.platform, cls: '' }
     const st = STATUS[q.review_status] ?? { label: q.review_status, cls: '' }
-    const canOpen = Boolean(q.current_version_id) || q.review_status === 'needs_data'
+    const canOpen = Boolean(q.current_version_id)
     const expanded = open === q.id
     return (
       <div key={q.id} style={{ borderTop: i ? '.5px solid var(--line)' : 0 }}>

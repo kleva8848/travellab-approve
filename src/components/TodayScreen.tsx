@@ -1,7 +1,7 @@
 import { AudienceCard } from './AudienceCard'
 import type { Me, QueueItem, StoryInfo } from '../lib/api'
 import { haptic, openTelegram } from '../lib/tg'
-import { pubState, slotLabel, type PubState, type VideoCard, type VideoGap, type VideoList } from '../lib/video'
+import { pubState, slotLabel, type PubState, type VideoCard, type VideoList } from '../lib/video'
 import { matchFilter, PlatformFilter, type Filter } from './CalendarScreen'
 import { PILLAR, PLATFORM } from './PostScreen'
 import { RulesAdmin } from './RulesAdmin'
@@ -25,7 +25,8 @@ const VOCATIVE: Record<string, string> = { 'Іра': 'Іро', 'Ira': 'Іро', 
 
 type Props = { me: Me; queue: QueueItem[] | null; filter: Filter; setFilter: (f: Filter) => void; story: StoryInfo | null; videos: VideoList | null; queueError: string; onOpen: (id: string) => void; onOpenVideo: (id: string) => void; onRetry: () => void; onChanged: () => void }
 
-const WAITING = new Set(['ready_for_review', 'changes_requested', 'needs_data'])
+// needs_data (агенту бракує фактів) Іра не бачить: пост з'явиться сам, коли дані підтягнуться
+const WAITING = new Set(['ready_for_review', 'changes_requested'])
 
 // Черга Іри: що чекає на неї (огляд), що агент переробляє, що вже затверджено
 export function TodayScreen({ me, queue, filter, setFilter, story, videos, queueError, onOpen, onOpenVideo, onRetry, onChanged }: Props) {
@@ -37,9 +38,7 @@ export function TodayScreen({ me, queue, filter, setFilter, story, videos, queue
   const name = me.first_name ? VOCATIVE[me.first_name] ?? me.first_name : null
   const posts = (queue ?? []).filter((q) => matchFilter(filter, q))
   const waiting = posts.filter((q) => WAITING.has(q.review_status))
-  // Пости, де агенту бракує фактів, — окремо: там не перегляд, а питання до Іри
-  const asking = waiting.filter((q) => q.review_status === 'needs_data' && q.questions)
-  const reviewing = waiting.filter((q) => !asking.includes(q))
+  const reviewing = waiting
   const working = posts.filter((q) => q.review_status === 'regenerating')
   const approved = posts.filter((q) => q.review_status === 'approved' && !pub.hidden.has(q.id))
   // чекає Іру: перегляд або «надіслано в чат — виклади»
@@ -91,8 +90,6 @@ export function TodayScreen({ me, queue, filter, setFilter, story, videos, queue
           )}
 
           {videos && shownVideos(videos.items).filter((v) => !vpub.hidden.has(v.id)).length > 0 && <Videos items={shownVideos(videos.items).filter((v) => !vpub.hidden.has(v.id))} onOpen={onOpenVideo} onPosted={(v) => void vpub.mark(v)} />}
-          {videos && videos.gaps.length > 0 && <VideoGaps gaps={videos.gaps} />}
-          <List title="Потрібна твоя відповідь" items={asking} onOpen={onOpen} badge={<span className="chip warn">відповісти</span>} />
           <List title="Чекають тебе" items={reviewing} onOpen={onOpen} />
           <List title="Агент переробляє" items={working} onOpen={onOpen} badge={<span className="chip warn">переробляю</span>} />
           <List title="Затверджено" items={approved} onOpen={onOpen} action={(q) => <PublishedButton onClick={() => void pub.mark(q)} />} />
@@ -176,24 +173,6 @@ function Videos({ items, onOpen, onPosted }: { items: VideoCard[]; onOpen: (id: 
           {v.status === 'approved' && v.ready && !v.remounting && <div className="mt-1.5"><PublishedButton onClick={() => onPosted(v)} /></div>}
           </div>
         ))}
-      </div>
-    </>
-  )
-}
-
-// «📹 Бракує кадрів»: агент не зміг скласти відео на слот — Іра закидає відео в Drive 00_Inbox, наступний прохід спробує знову
-function VideoGaps({ gaps }: { gaps: VideoGap[] }) {
-  return (
-    <>
-      <Label>📹 Бракує кадрів</Label>
-      <div className="card">
-        {gaps.map((g, i) => (
-          <div key={g.plan_id} className="py-1.5" style={{ borderTop: i ? '.5px solid var(--line)' : 0 }}>
-            <b className="block text-[14.5px] leading-snug">{slotDay(g.scheduled_for)} · {g.topic || (g.format === 'reel' ? 'рілс' : 'сторіз')}</b>
-            {g.need && <span className="block text-[13px] leading-snug" style={{ color: 'var(--hint)' }}>Потрібно: {g.need}</span>}
-          </div>
-        ))}
-        <div className="mt-2 text-[12.5px] leading-snug" style={{ color: 'var(--hint)' }}>Закинь відео в Google Drive → Travel lab → 00_Inbox (у боті — команда /video). Агент сам збере відео й покаже тут.</div>
       </div>
     </>
   )

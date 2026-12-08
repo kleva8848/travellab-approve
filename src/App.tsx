@@ -79,7 +79,7 @@ export default function App() {
   }, [auth.state, refresh])
 
   const waitingIds = useMemo(
-    () => (queue ?? []).filter((q) => matchFilter(filter, q) && ['ready_for_review', 'changes_requested', 'needs_data'].includes(q.review_status)).map((q) => q.id),
+    () => (queue ?? []).filter((q) => matchFilter(filter, q) && ['ready_for_review', 'changes_requested'].includes(q.review_status)).map((q) => q.id),
     [queue, filter],
   )
 

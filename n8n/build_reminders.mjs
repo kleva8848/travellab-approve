@@ -111,7 +111,7 @@ const parts = ['☀️ Доброго ранку! ' + now.setLocale('uk').toForm
 parts.push(todayPosts.length ? '\\n📅 Сьогодні виходить:\\n' + todayPosts.map(line).join('\\n') : '\\n📅 Сьогодні публікацій немає');
 if (missed.length) parts.push('\\n⚠️ Час минув, ще не викладено:\\n' + missed.slice(0, 5).map(p => line(p) + ' (' + DateTime.fromISO(p.scheduled_for).toFormat('dd.MM') + ')').join('\\n'));
 if (review.length) parts.push('\\n📝 Чекають твого перегляду: ' + review.length + '\\n' + review.slice(0, 5).map(p => '• ' + (PLAT[p.platform] || p.platform) + ' — ' + title(p)).join('\\n') + (review.length > 5 ? '\\n…' : ''));
-if (needData.length) parts.push('\\n❓ Бракує даних: ' + needData.length);
+// «бракує даних» / «бракує кадрів» Іру не турбують: пост чи рілс з'явиться сам, коли дані підтягнуться (08.12)
 if (inWork.length) parts.push('\\n🔄 Агент переробляє: ' + inWork.length);
 // Відео (SQL 018/021, montage-test/video_agent.py): готові чернетки сторіз/рілс і слоти, де агенту бракує кадрів.
 // Таблиць ще нема → вузли з onError=continue дають рядок {error} без id → просто не показуємо
@@ -134,7 +134,6 @@ if (vToday.length) parts.push('\\n🎬 Відео сьогодні:\\n' + vToday
 const gaps = $('Supabase - Get Video Gaps').all().map(i => i.json).filter(j => j && j.plan_id && String(j.scheduled_for) >= today)
   .sort((a, b) => String(a.scheduled_for).localeCompare(String(b.scheduled_for)));
 if (vids.length) parts.push('\\n🎬 Відео готово на перегляд: ' + vids.length + '\\n' + vids.slice(0, 5).map(v => '• ' + (v.format === 'reel' ? 'Рілс' : 'Сторіз') + ' «' + v.name + '»' + (v.scheduled_for ? ' — на ' + vday(v.scheduled_for) : '')).join('\\n'));
-if (gaps.length) parts.push('\\n📹 Бракує кадрів:\\n' + gaps.slice(0, 3).map(g => '• ' + vday(g.scheduled_for) + ' ' + (g.topic || 'відео') + (g.need ? ' — ' + g.need : '')).join('\\n') + '\\nЗакинь відео в Drive → 00_Inbox (у боті /video).');
 // Історія тижня — у свій день; у черзі вже є нова → не просимо ще
 ${STORY_HINT_JS}
 const storyDow = s.story_remind_dow === undefined || s.story_remind_dow === null ? 4 : Number(s.story_remind_dow);
@@ -147,7 +146,7 @@ if (storyDow && now.weekday === storyDow) {
     story_url = 'https://t.me/' + String(s.bot_username || 'travellab_studio_bot').replace(/^@/, '') + '?start=story';
   }
 }
-if (!todayPosts.length && !missed.length && !review.length && !needData.length && !story_url && !vids.length && !gaps.length && !vToday.length) parts.push('\\nВсе чисто — можна відпочивати 🌴');
+if (!todayPosts.length && !missed.length && !review.length && !story_url && !vids.length && !vToday.length) parts.push('\\nВсе чисто — можна відпочивати 🌴');
 for (const chat_id of chats) out.push({ json: { kind: 'digest', chat_id, text: parts.join('\\n'), url: base, button: 'Відкрити застосунок', story_url } });
 return out;`
 

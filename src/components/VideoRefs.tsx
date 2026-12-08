@@ -96,14 +96,13 @@ function RefRow({ r, onOpenVideo, act }: { r: VideoRef; onOpenVideo: (id: string
       <div className="flex items-center gap-2">
         <b className="min-w-0 flex-1 truncate text-[14px]">{src}{r.note ? ` · ${r.note}` : ''}</b>
         <span className="chip" style={r.status === 'ready' ? { background: 'var(--ok)', color: '#fff' } : r.status === 'gap' || r.status === 'error' ? { background: '#C9B27C', color: '#fff' } : undefined}>
-          {working ? (r.status === 'queued' ? 'у черзі' : 'працюю') : r.status === 'ready' ? 'готово' : r.status === 'gap' ? 'бракує кадрів' : 'не вийшло'}
+          {working ? (r.status === 'queued' ? 'у черзі' : 'працюю') : r.status === 'ready' ? 'готово' : r.status === 'gap' ? 'зробимо пізніше' : 'не вийшло'}
         </span>
       </div>
       {working && <Progress r={r} />}
       {r.summary && <div className="mt-1 text-[13px] leading-snug" style={{ color: 'var(--hint)' }}>Що в референсі: {r.summary}{r.shots ? ` (${r.shots} кадрів за ${Math.round(r.dur ?? 0)} с)` : ''}</div>}
       {r.status === 'ready' && r.why && <div className="mt-1 text-[13px] leading-snug">{r.why}</div>}
-      {r.need && <div className="mt-1 text-[13px] leading-snug">{r.status === 'ready' ? 'Щоб було ще ближче, закинь у 00_Inbox: ' : 'Бракує: '}{r.need}</div>}
-      {r.status === 'gap' && <div className="mt-1 text-[12.5px] leading-snug" style={{ color: 'var(--hint)' }}>Закинь ці відео в Google Drive → Travel lab → 00_Inbox, через ~30 хв натисни «Спробувати ще».</div>}
+      {r.status === 'gap' && <div className="mt-1 text-[13px] leading-snug">Поки не вистачає даних для цього рілса — зробимо його пізніше, після запуску сайту. Нічого закидати не треба.</div>}
       {r.error && <div className="mt-1 text-[13px] leading-snug">{r.error}</div>}
       {r.status === 'ready' && r.draft_id && <button className="btn mt-2" onClick={() => { haptic('tap'); onOpenVideo(r.draft_id!) }}>▶ Подивитись рілс</button>}
       <div className="mt-1.5 flex gap-3 text-[13px]">
