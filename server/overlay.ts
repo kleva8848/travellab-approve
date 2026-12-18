@@ -1,10 +1,10 @@
 import satori from 'satori'
 import sharp from 'sharp'
 import type { Zone } from './look.js'
-import { blockLines, CAP, capBox, capLetter, CREAM, el, FONT, GAP, GOLD, GRAPH, loadFonts, TRACK_UPPER, typo, type El, type SpecFont } from './typo.js'
+import { blockLines, CAP, capBox, CREAM, el, FONT, GAP, GOLD, GRAPH, loadFonts, TRACK_UPPER, TYPO, typo, weightOf, type El, type SpecFont } from './typo.js'
 
 // Текст на фото як у тесті раунду 7: по центру, поля 9%, зверху 8% / знизу 7%.
-// Брендові шрифти (як у відео, src/lib/video.ts FONT): Cormorant Garamond — основний рядок, Tenor Sans капсом з розрядкою — готель / місце / інфо.
+// Шрифт — лише Jost (brand/typography.json): заголовок — display (Light), надпис зверху — label (Medium капсом з розрядкою).
 // Кремовий на затемненні, графітовий на світлій вуалі. Шрифти й типографіка — server/typo.ts (спільні з редактором Іри, сет 5)
 
 // small — підпис на фото 2–10 каруселі: лише один рядок, дрібніше за заголовок обкладинки
@@ -17,17 +17,17 @@ export async function textLayer(w: number, h: number, t: PhotoText, zone: Zone, 
   const color = zone.text === 'light' ? CREAM : GRAPH
   const shadow = zone.text === 'light' ? '0 1px 3px rgba(0,0,0,0.45), 0 2px 18px rgba(0,0,0,0.45)' : 'none'
   const inner = w - 2 * frame
-  // × 1.1 — Cormorant має менше очко, ніж був Prata (той самий scale, що у відео)
+  // × 1.1 — колишній scale лишаємо, щоб розмір старих постів не стрибав
   const titleSize = Math.round(inner * (t.small ? 0.05 : t.title.length > 34 ? 0.058 : 0.068) * 1.1 * (opts.size === 'bigger' ? 1.2 : opts.size === 'smaller' ? 0.85 : 1))
   const side = opts.width === 'wide' ? 0.035 : opts.width === 'narrow' ? 0.18 : 0.09
   const kids: El[] = []
   if (t.kicker) {
     kids.push(el('div', {
-      fontFamily: 'Tenor Sans', fontSize: Math.round(inner * 0.026), letterSpacing: '0.16em', textTransform: 'uppercase',
+      fontFamily: TYPO.family, fontWeight: TYPO.roles.label.weight, fontSize: Math.round(inner * 0.026), letterSpacing: `${TYPO.roles.label.track}em`, textTransform: 'uppercase',
       marginBottom: Math.round(inner * 0.022), textShadow: shadow,
     }, t.kicker))
   }
-  kids.push(el('div', { fontFamily: 'Cormorant Garamond', fontWeight: 500, fontSize: titleSize, lineHeight: 1.18, textShadow: shadow, whiteSpace: 'pre-line' }, typo(t.title)))
+  kids.push(el('div', { fontFamily: TYPO.family, fontWeight: TYPO.roles.display.weight, fontSize: titleSize, lineHeight: 1.18, textShadow: shadow, whiteSpace: 'pre-line' }, typo(t.title)))
 
   const pad = zone.zone === 'top' ? { paddingTop: Math.round(frame + inset + (h - 2 * frame) * 0.08) } : { paddingBottom: Math.round(frame + inset + (h - 2 * frame) * 0.07) }
   const root = el('div', {
@@ -60,7 +60,7 @@ function specBlock(b: SpecBlock, unit: number, gap: number, color: string, shado
   const track = upper ? TRACK_UPPER * size : 0
   const sp = f.space * size + track
   const gold = new Set(b.gold)
-  const base = { fontFamily: f.name, fontWeight: f.weight, fontSize: size, lineHeight: b.lh, letterSpacing: track, textTransform: upper ? 'uppercase' : 'none', color, textShadow: shadow }
+  const base = { fontFamily: f.name, fontWeight: weightOf(b.font, b.role), fontSize: size, lineHeight: b.lh, letterSpacing: track, textTransform: upper ? 'uppercase' : 'none', color, textShadow: shadow }
   const cap = capOf(b)
   const word = (w: { text: string; n: number }) => {
     const st = gold.has(w.n) ? { color: GOLD } : {}
@@ -79,7 +79,8 @@ function specBlock(b: SpecBlock, unit: number, gap: number, color: string, shado
 }
 
 // Рукописна літера цього блоку або null: лише заголовок, не рукописним шрифтом, перша літера зі списку CAP_OK
-export const capOf = (b: SpecBlock) => (b.cap === 'hand' && b.role === 'title' && !(FONT[b.font] ?? FONT.jost).script ? capLetter(b.text) : null)
+// З 18.12.2026 рукописної літери немає (Jost скрізь) — старе cap:'hand' у збережених спеках тихо ігнорується
+export const capOf = (_b: SpecBlock): string | null => null
 
 // Прозорий PNG w×h зі спекою Іри; frame — біла рамка, inset — зони інтерфейсу згори/знизу (сторіз)
 export async function specLayer(w: number, h: number, spec: PhotoSpec, frame: number, inset = 0): Promise<Buffer | null> {

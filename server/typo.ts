@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import typography from '../brand/typography.json' with { type: 'json' }
 
 // Спільна типографіка тексту на фото поста (overlay.ts: старий textLayer і редактор Іри specLayer).
 // Шрифти й рядок «слова flex-елементами» — як у server/video_layers.ts (line()). Сам video_layers.ts лишає свою копію:
@@ -7,24 +8,28 @@ import { join } from 'node:path'
 // Ті самі числа — у src/lib/photoSpec.ts (миттєве DOM-прев'ю в редакторі): змінюєш тут — міняй і там.
 
 export type SpecFont = 'jost' | 'cormorant' | 'tenor' | 'hand'
-// space — ширина пробілу (частка кегля) з TTF (cmap → hmtx), щоб відступ між словами-елементами = звичайний пробіл
-// asc / desc — hhea (= OS/2 typo) з TTF, частки кегля: де в рядку лежить базова лінія (для рукописної літери)
-export const FONT: Record<SpecFont, { name: string; file: string; weight: 300 | 400 | 500; space: number; script: boolean; asc: number; desc: number }> = {
-  // Рішення Іри 07.12.2026: усі пости — Jost Light (Cormorant / Tenor / рукопис лишаються лише для старих збережених спек).
-  // У Jost немає українських і ї є ґ — у файлі вони добудовані з Nunito Sans Light під x-height Jost (server/fonts/Jost-Light.ttf)
-  jost: { name: 'Jost', file: 'Jost-Light.ttf', weight: 300, space: 0.3, script: false, asc: 1.07, desc: 0.375 },
-  cormorant: { name: 'Cormorant Garamond', file: 'CormorantGaramond-Medium.ttf', weight: 500, space: 0.234, script: false, asc: 0.924, desc: 0.287 },
-  tenor: { name: 'Tenor Sans', file: 'TenorSans-Regular.ttf', weight: 400, space: 0.35, script: false, asc: 0.92, desc: 0.25 },
-  // тимчасова заміна Buongiorno Rastellino (сет 6) — безкоштовний Marck Script з кирилицею
-  hand: { name: 'Marck Script', file: 'MarckScript-Regular.ttf', weight: 400, space: 0.48, script: true, asc: 0.864, desc: 0.385 },
+// ЄДИНЕ ДЖЕРЕЛО — brand/typography.json (копія projects/travellab-brand, розкладається `node sync.mjs`).
+// Рішення Влада 18.12.2026: Jost Light усюди. Старі ключі cormorant / tenor / hand лишились лише щоб не ламати збережені спеки Іри — усі малюються Jost.
+// space — ширина пробілу (частка кегля), asc / desc — hhea з TTF (частки кегля)
+export const TYPO = typography
+export type FontDef = { name: string; weight: number; space: number; script: boolean; asc: number; desc: number }
+const mk = (weight: number): FontDef => ({ name: typography.family, weight, space: typography.metrics.space, script: false, asc: typography.metrics.asc, desc: typography.metrics.desc })
+export const FONT: Record<SpecFont, FontDef> = {
+  jost: mk(typography.legacyWeights.jost),
+  cormorant: mk(typography.legacyWeights.cormorant),
+  tenor: mk(typography.legacyWeights.tenor),
+  hand: mk(typography.legacyWeights.hand),
 }
+// Ієрархія вагою: надпис зверху (kicker) — роль label, заголовок — display. Для старих ключів — їхня вага
+export const weightOf = (font: SpecFont, role: 'kicker' | 'title') =>
+  font === 'jost' ? (role === 'kicker' ? typography.roles.label.weight : typography.roles.display.weight) : (FONT[font] ?? FONT.jost).weight
 
 // ───────────── Рукописна велика літера (сет 6): cap 'hand' — перша літера заголовка обкладинки ─────────────
-// Шрифт літери — CAP.font. Buongiorno Rastellino (коли Rentafont письмово скаже «так») — заміна тут.
+// Рукописної літери більше немає (Jost скрізь, 18.12.2026): CAP / capBox лишились лише щоб не ламати імпорти.
 // scale — кегль літери від кегля заголовка; drop — наскільки низ літери опускається під рядок (частка кегля заголовка);
 // kern — відступ від літери до решти слова. Ті самі числа — у src/lib/photoSpec.ts (CAP)
 export const CAP = { font: 'hand' as SpecFont, scale: 2, drop: 0.42, kern: 0.03 }
-// Літери, які рукописом читаються першими (перевірка Buongiorno, Assets/round6/letters/README.md).
+// Літери, які рукописом читаються першими (історія — Assets/round6/letters/README.md).
 // Інша перша літера (Т Е Ґ Д Ф Х Ю Ї, цифра, лапки) — заголовок звичайний, заради літери не переписуємо
 export const CAP_OK = new Set([...'АБВГЄЖЗИІЙКЛМНОПРСУЦЧШЩЯABCDHIJKLMNOPQUWYZ'])
 export const capLetter = (text: string) => {
@@ -44,23 +49,22 @@ export const CREAM = '#F3EBDD'
 export const GRAPH = '#2F2B27'
 export const GOLD = '#C9B27C'
 // Розрядка капсу (надпис «Країна · Готель») — як у старому textLayer
-export const TRACK_UPPER = 0.16
+export const TRACK_UPPER = typography.roles.label.track
 // Одна відстань між блоками / абзацами — правило Іри: 16 px на 1080 (feedback 28.10–01.11)
 export const GAP = 16 / 1080
 
-let fonts: { name: string; data: Buffer; weight: 300 | 400 | 500; style: 'normal' }[] | null = null
+let fonts: { name: string; data: Buffer; weight: 300 | 400 | 500 | 600; style: 'normal' }[] | null = null
 export function loadFonts() {
   if (!fonts) {
     const dir = join(process.cwd(), 'server', 'fonts')
-    fonts = Object.entries(FONT).map(([k, f]) => {
-      const raw = readFileSync(join(dir, f.file))
-      return { name: f.name, data: k === 'cormorant' ? zeroWidth(raw) : raw, weight: f.weight, style: 'normal' as const }
-    })
+    fonts = Object.entries(typography.files).map(([w, file]) => ({
+      name: typography.family, data: zeroWidth(readFileSync(join(dir, `${file}.ttf`))), weight: Number(w) as 300 | 400 | 500 | 600, style: 'normal' as const,
+    }))
   }
   return fonts
 }
 
-// У Cormorant невидимі символи (word joiner, ZWJ, ZWSP…) мають ширину 0.6 em → «2–   4» з діркою.
+// Невидимі символи (word joiner, ZWJ, ZWSP…) мають ширину 0.6 em → «2–   4» з діркою.
 // Обнуляємо їм ширину в копії шрифту: cmap формату 4 → номер гліфа → hmtx
 function zeroWidth(src: Buffer): Buffer {
   const b = Buffer.from(src)

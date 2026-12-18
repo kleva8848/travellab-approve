@@ -141,21 +141,101 @@ import sharp2 from "sharp";
 // server/typo.ts
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-var FONT = {
-  // Рішення Іри 07.12.2026: усі пости — Jost Light (Cormorant / Tenor / рукопис лишаються лише для старих збережених спек).
-  // У Jost немає українських і ї є ґ — у файлі вони добудовані з Nunito Sans Light під x-height Jost (server/fonts/Jost-Light.ttf)
-  jost: { name: "Jost", file: "Jost-Light.ttf", weight: 300, space: 0.3, script: false, asc: 1.07, desc: 0.375 },
-  cormorant: { name: "Cormorant Garamond", file: "CormorantGaramond-Medium.ttf", weight: 500, space: 0.234, script: false, asc: 0.924, desc: 0.287 },
-  tenor: { name: "Tenor Sans", file: "TenorSans-Regular.ttf", weight: 400, space: 0.35, script: false, asc: 0.92, desc: 0.25 },
-  // тимчасова заміна Buongiorno Rastellino (сет 6) — безкоштовний Marck Script з кирилицею
-  hand: { name: "Marck Script", file: "MarckScript-Regular.ttf", weight: 400, space: 0.48, script: true, asc: 0.864, desc: 0.385 }
+
+// brand/typography.json
+var typography_default = {
+  _: "\u0404\u0414\u0418\u041D\u0415 \u0414\u0416\u0415\u0420\u0415\u041B\u041E \u0428\u0420\u0418\u0424\u0422\u0406\u0412 TravelLab. \u0420\u0456\u0448\u0435\u043D\u043D\u044F \u0412\u043B\u0430\u0434\u0430 18.12.2026: Jost Light \u2014 \u0454\u0434\u0438\u043D\u0438\u0439 \u0448\u0440\u0438\u0444\u0442 \u0443\u0441\u044E\u0434\u0438 (\u0430\u043F\u043A\u0430, \u043F\u043E\u0441\u0442\u0438, \u043E\u0431\u043A\u043B\u0430\u0434\u0438\u043D\u043A\u0438, \u0432\u0456\u0434\u0435\u043E, \u0432\u043E\u0434\u044F\u043D\u0438\u0439 \u0437\u043D\u0430\u043A, \u0441\u0430\u0439\u0442). \u0406\u0454\u0440\u0430\u0440\u0445\u0456\u044F \u2014 \u0432\u0430\u0433\u043E\u044E, \u0440\u043E\u0437\u043C\u0456\u0440\u043E\u043C \u0456 \u043A\u0430\u043F\u0441\u043E\u043C \u0437 \u0440\u043E\u0437\u0440\u044F\u0434\u043A\u043E\u044E \u0432 \u043C\u0435\u0436\u0430\u0445 Jost. \u0420\u0435\u0434\u0430\u0433\u0443\u0432\u0430\u0442\u0438 \u0422\u0406\u041B\u042C\u041A\u0418 \u0442\u0443\u0442 (projects/travellab-brand), \u0434\u0430\u043B\u0456 `node sync.mjs` \u0440\u043E\u0437\u043A\u043B\u0430\u0434\u0430\u0454 \u043A\u043E\u043F\u0456\u0457 \u0432 \u0430\u043F\u043A\u0443 \u0439 \u0441\u0430\u0439\u0442.",
+  family: "Jost",
+  files: {
+    "300": "Jost-Light",
+    "400": "Jost-Regular",
+    "500": "Jost-Medium",
+    "600": "Jost-SemiBold"
+  },
+  metrics: {
+    space: 0.3,
+    asc: 1.07,
+    desc: 0.375
+  },
+  roles: {
+    display: {
+      weight: 300,
+      track: 0,
+      upper: false,
+      lh: 1.2,
+      note: "\u0437\u0430\u0433\u043E\u043B\u043E\u0432\u043E\u043A / \u043E\u0431\u043A\u043B\u0430\u0434\u0438\u043D\u043A\u0430 / \u0432\u0435\u043B\u0438\u043A\u0438\u0439 \u0440\u044F\u0434\u043E\u043A"
+    },
+    sub: {
+      weight: 400,
+      track: 0.01,
+      upper: false,
+      lh: 1.3,
+      note: "\u043F\u0456\u0434\u0437\u0430\u0433\u043E\u043B\u043E\u0432\u043E\u043A, \u043F\u0456\u0434\u043F\u0438\u0441, \u0446\u0438\u0442\u0430\u0442\u0430"
+    },
+    label: {
+      weight: 500,
+      track: 0.16,
+      upper: true,
+      lh: 1.3,
+      note: "\u043C\u0456\u0442\u043A\u0430 / \u043D\u0430\u0434\u043F\u0438\u0441 \u0437\u0432\u0435\u0440\u0445\u0443 / \u043D\u0430\u0432\u0456\u0433\u0430\u0446\u0456\u044F: \u043A\u0430\u043F\u0441 \u0437 \u0440\u043E\u0437\u0440\u044F\u0434\u043A\u043E\u044E"
+    },
+    body: {
+      weight: 300,
+      track: 0,
+      upper: false,
+      lh: 1.5,
+      note: "\u043E\u0441\u043D\u043E\u0432\u043D\u0438\u0439 \u0442\u0435\u043A\u0441\u0442"
+    },
+    cta: {
+      weight: 500,
+      track: 0.2,
+      upper: true,
+      lh: 1.3,
+      note: "\u0437\u0430\u043A\u043B\u0438\u043A / \u043A\u043D\u043E\u043F\u043A\u0430"
+    }
+  },
+  legacyWeights: {
+    jost: 300,
+    cormorant: 300,
+    tenor: 400,
+    hand: 300
+  },
+  legacyNote: "\u0421\u0442\u0430\u0440\u0456 \u0437\u0431\u0435\u0440\u0435\u0436\u0435\u043D\u0456 \u0441\u043F\u0435\u043A\u0438 \u0406\u0440\u0438 \u043C\u0430\u044E\u0442\u044C font: cormorant | tenor | hand \u2014 \u0432\u043E\u043D\u0438 \u043C\u0430\u043B\u044E\u044E\u0442\u044C\u0441\u044F Jost (\u0432\u0430\u0433\u0430 \u0437 legacyWeights); \u0440\u0443\u043A\u043E\u043F\u0438\u0441\u043D\u043E\u0457 \u043F\u0435\u0440\u0448\u043E\u0457 \u043B\u0456\u0442\u0435\u0440\u0438 \u0431\u0456\u043B\u044C\u0448\u0435 \u043D\u0435\u043C\u0430\u0454.",
+  forbidden: [
+    "Cormorant",
+    "Tenor",
+    "Marck",
+    "Prata",
+    "Buongiorno",
+    "Nunito",
+    "Playfair",
+    "Montserrat",
+    "Lora",
+    "Georgia"
+  ],
+  videoRoles: {
+    hook: "display",
+    title: "display",
+    word: "display",
+    num: "display",
+    sub: "sub",
+    label: "label"
+  },
+  videoLh: 1.3
 };
+
+// server/typo.ts
+var TYPO = typography_default;
+var mk = (weight) => ({ name: typography_default.family, weight, space: typography_default.metrics.space, script: false, asc: typography_default.metrics.asc, desc: typography_default.metrics.desc });
+var FONT = {
+  jost: mk(typography_default.legacyWeights.jost),
+  cormorant: mk(typography_default.legacyWeights.cormorant),
+  tenor: mk(typography_default.legacyWeights.tenor),
+  hand: mk(typography_default.legacyWeights.hand)
+};
+var weightOf = (font, role) => font === "jost" ? role === "kicker" ? typography_default.roles.label.weight : typography_default.roles.display.weight : (FONT[font] ?? FONT.jost).weight;
 var CAP = { font: "hand", scale: 2, drop: 0.42, kern: 0.03 };
 var CAP_OK = /* @__PURE__ */ new Set([..."\u0410\u0411\u0412\u0413\u0404\u0416\u0417\u0418\u0406\u0419\u041A\u041B\u041C\u041D\u041E\u041F\u0420\u0421\u0423\u0426\u0427\u0428\u0429\u042FABCDHIJKLMNOPQUWYZ"]);
-var capLetter = (text) => {
-  const c = text.trimStart()[0]?.toUpperCase();
-  return c && CAP_OK.has(c) ? c : null;
-};
 function capBox(titleFont, size, lh) {
   const t = FONT[titleFont] ?? FONT.jost;
   const c = FONT[CAP.font];
@@ -166,16 +246,18 @@ function capBox(titleFont, size, lh) {
 var CREAM = "#F3EBDD";
 var GRAPH = "#2F2B27";
 var GOLD = "#C9B27C";
-var TRACK_UPPER = 0.16;
+var TRACK_UPPER = typography_default.roles.label.track;
 var GAP = 16 / 1080;
 var fonts = null;
 function loadFonts() {
   if (!fonts) {
     const dir2 = join(process.cwd(), "server", "fonts");
-    fonts = Object.entries(FONT).map(([k, f]) => {
-      const raw = readFileSync(join(dir2, f.file));
-      return { name: f.name, data: k === "cormorant" ? zeroWidth(raw) : raw, weight: f.weight, style: "normal" };
-    });
+    fonts = Object.entries(typography_default.files).map(([w, file]) => ({
+      name: typography_default.family,
+      data: zeroWidth(readFileSync(join(dir2, `${file}.ttf`))),
+      weight: Number(w),
+      style: "normal"
+    }));
   }
   return fonts;
 }
@@ -249,15 +331,16 @@ async function textLayer(w, h, t, zone, frame, inset = 0, opts = {}) {
   const kids = [];
   if (t.kicker) {
     kids.push(el("div", {
-      fontFamily: "Tenor Sans",
+      fontFamily: TYPO.family,
+      fontWeight: TYPO.roles.label.weight,
       fontSize: Math.round(inner * 0.026),
-      letterSpacing: "0.16em",
+      letterSpacing: `${TYPO.roles.label.track}em`,
       textTransform: "uppercase",
       marginBottom: Math.round(inner * 0.022),
       textShadow: shadow
     }, t.kicker));
   }
-  kids.push(el("div", { fontFamily: "Cormorant Garamond", fontWeight: 500, fontSize: titleSize, lineHeight: 1.18, textShadow: shadow, whiteSpace: "pre-line" }, typo(t.title)));
+  kids.push(el("div", { fontFamily: TYPO.family, fontWeight: TYPO.roles.display.weight, fontSize: titleSize, lineHeight: 1.18, textShadow: shadow, whiteSpace: "pre-line" }, typo(t.title)));
   const pad = zone.zone === "top" ? { paddingTop: Math.round(frame + inset + (h - 2 * frame) * 0.08) } : { paddingBottom: Math.round(frame + inset + (h - 2 * frame) * 0.07) };
   const root = el("div", {
     width: w,
@@ -282,7 +365,7 @@ function specBlock(b, unit, gap, color, shadow) {
   const track = upper ? TRACK_UPPER * size : 0;
   const sp = f.space * size + track;
   const gold = new Set(b.gold);
-  const base2 = { fontFamily: f.name, fontWeight: f.weight, fontSize: size, lineHeight: b.lh, letterSpacing: track, textTransform: upper ? "uppercase" : "none", color, textShadow: shadow };
+  const base2 = { fontFamily: f.name, fontWeight: weightOf(b.font, b.role), fontSize: size, lineHeight: b.lh, letterSpacing: track, textTransform: upper ? "uppercase" : "none", color, textShadow: shadow };
   const cap = capOf(b);
   const word = (w) => {
     const st = gold.has(w.n) ? { color: GOLD } : {};
@@ -299,7 +382,7 @@ function specBlock(b, unit, gap, color, shadow) {
     groups.map((g) => g.length === 1 ? word(g[0]) : el("div", { ...row, display: "flex", columnGap: sp }, g.map(word)))
   ));
 }
-var capOf = (b) => b.cap === "hand" && b.role === "title" && !(FONT[b.font] ?? FONT.jost).script ? capLetter(b.text) : null;
+var capOf = (_b) => null;
 async function specLayer(w, h, spec, frame, inset = 0) {
   const blocks = spec.blocks.filter((b) => b.text.trim());
   if (!blocks.length) return null;
@@ -330,6 +413,26 @@ async function specLayer(w, h, spec, frame, inset = 0) {
   const svg = await satori(root, { width: w, height: h, fonts: loadFonts() });
   return sharp2(Buffer.from(svg)).png().toBuffer();
 }
+async function swipeHint(w, frame, color) {
+  const ink = color === "dark" ? GRAPH : CREAM;
+  const shadow = color === "dark" ? "none" : "0 1px 3px rgba(0,0,0,0.45), 0 2px 18px rgba(0,0,0,0.45)";
+  const size = Math.max(12, Math.round((w - 2 * frame) * 0.03));
+  const aw = Math.round(size * 1.7);
+  const ah = Math.round(size * 0.6);
+  const sw = Math.max(1.2, size * 0.055);
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${aw}" height="${ah}" viewBox="0 0 ${aw} ${ah}"><path d="M${sw} ${ah / 2}H${aw - sw}M${aw - ah * 0.5} ${sw}L${aw - sw} ${ah / 2}L${aw - ah * 0.5} ${ah - sw}" stroke="${ink}" stroke-width="${sw}" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+  const arrow = { type: "img", props: { width: aw, height: ah, src: `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`, style: { width: aw, height: ah, marginLeft: Math.round(size * 0.45) } } };
+  const f = FONT.jost;
+  const W = Math.round(size * 8);
+  const H = Math.round(size * 2);
+  const root = el("div", { width: W, height: H, display: "flex", alignItems: "center", justifyContent: "center", color: ink }, [
+    el("div", { fontFamily: f.name, fontWeight: f.weight, fontSize: size, lineHeight: 1, color: ink, textShadow: shadow }, "\u0433\u043E\u0440\u0442\u0430\u0439"),
+    arrow
+  ]);
+  const out = await satori(root, { width: W, height: H, fonts: loadFonts() });
+  const { data, info } = await sharp2(Buffer.from(out)).png().trim().toBuffer({ resolveWithObject: true });
+  return { png: data, w: info.width, h: info.height };
+}
 
 // server/watermark.ts
 import { existsSync, readFileSync as readFileSync2 } from "node:fs";
@@ -356,7 +459,7 @@ function starSvg(color = GOLD2) {
 var starUrl = () => `data:image/svg+xml;base64,${Buffer.from(starSvg()).toString("base64")}`;
 var el2 = (type, style, children, extra = {}) => ({ type, props: { style, children, ...extra } });
 var star = (s, style = {}) => el2("img", { width: s, height: s, ...style }, void 0, { src: starUrl(), width: s, height: s });
-var caps = (text, size, spacing = "0.18em", style = {}) => el2("div", { fontFamily: "Tenor Sans", fontSize: size, letterSpacing: spacing, textTransform: "uppercase", ...style }, text);
+var caps = (text, size, spacing = "0.18em", style = {}) => el2("div", { fontFamily: TYPO.family, fontWeight: TYPO.roles.label.weight, fontSize: size, letterSpacing: spacing, textTransform: "uppercase", ...style }, text);
 function stubLayout(k) {
   const W = 600;
   if (k === "wm1") {
@@ -388,7 +491,8 @@ function stubLayout(k) {
         display: "flex",
         alignItems: "center",
         justifyContent: "center",
-        fontFamily: "Tenor Sans",
+        fontFamily: TYPO.family,
+        fontWeight: TYPO.roles.label.weight,
         fontSize: fs,
         transform: `rotate(${a}deg)`
       }, ch === " " ? "\xA0" : ch);
@@ -404,7 +508,7 @@ function stubLayout(k) {
   }
   const root = el2("div", { width: W * 1.5, height: 260, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", color: GOLD2 }, [
     el2("div", { display: "flex", alignItems: "flex-start" }, [
-      el2("div", { fontFamily: "Cormorant Garamond", fontWeight: 500, fontSize: 114, lineHeight: 1 }, "Travel Lab"),
+      el2("div", { fontFamily: TYPO.family, fontWeight: TYPO.roles.display.weight, fontSize: 114, lineHeight: 1 }, "Travel Lab"),
       star(40, { marginLeft: 10, marginTop: -6 })
     ]),
     caps("Private Travel Concierge", 27, "0.2em", { marginTop: 14 })
@@ -565,18 +669,20 @@ async function videoSlideLayers(poster, platform, params = {}) {
   let adj;
   if (spec) {
     layer = await specLayer(w, h, spec, pad, inset);
+    if (params.swipe) layer = await withSwipe(layer, w, h, pad, inset, spec.color);
     zone = layer ? { zone: spec.y < 0.5 ? "top" : "bottom", text: spec.color, source: "hint" } : null;
     band = layer ? await textBand(layer, w, h, pad) : null;
     adj = { bright: edit.bright, free: { strength: spec.veil } };
   } else if (params.look && text?.title) {
     const a = await agentSpec(b, text, hint, edit, params.look);
-    layer = a.layer;
+    layer = params.swipe ? await withSwipe(a.layer, w, h, pad, inset, a.zone.text) : a.layer;
     zone = a.zone;
     band = layer ? await textBand(layer, w, h, pad) : null;
     adj = { veil: edit.veil, bright: edit.bright };
   } else {
     zone = text?.title ? await calmZone(await sharp4(crop, { raw: { width: iw, height: ih, channels: 3 } }).png().toBuffer(), hint) : null;
     layer = zone && text ? await textLayer(w, h, text, zone, pad, inset, { size: edit.size, width: edit.width }) : null;
+    if (params.swipe && zone) layer = await withSwipe(layer, w, h, pad, inset, zone.text);
     band = layer ? await textBand(layer, w, h, pad) : null;
     adj = { veil: edit.veil, bright: edit.bright };
   }
@@ -611,6 +717,17 @@ async function videoSlideLayers(poster, platform, params = {}) {
   const frame = await (overlays.length ? sharp4(await frameImg.png().toBuffer()).composite(overlays) : frameImg).png().toBuffer();
   const preview = await sharp4(shot).composite(wmLayer ? [{ input: wmLayer }] : []).jpeg({ quality: 92 }).toBuffer();
   return { frame, veil, geo: { w, h, pad, iw, ih, crop: edit.crop }, preview };
+}
+async function withSwipe(layer, w, h, pad, inset, color) {
+  if (!layer) return layer;
+  const r2 = await rows(layer, w, h);
+  if (!r2) return layer;
+  const hint = await swipeHint(w, pad, color);
+  const gap = Math.round(w * GAP);
+  let top = r2.y1 + gap;
+  if (top + hint.h > h - pad - inset - Math.round(h * 0.03)) top = r2.y0 - gap - hint.h;
+  top = Math.max(pad + inset, top);
+  return sharp4(layer).composite([{ input: hint.png, left: Math.round((w - hint.w) / 2), top }]).png().toBuffer();
 }
 async function textBand(layer, w, h, pad) {
   const r2 = await rows(layer, w, h);

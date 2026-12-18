@@ -1,6 +1,8 @@
 // Редактор тексту на фото поста (сет 5): спека render_params.photo_spec[media_id] і миттєве DOM-прев'ю.
 // Числа — копія server/typo.ts і server/overlay.ts specLayer: міняєш там — міняй тут (сервер малює фінал, DOM — лише поки сервер думає).
 
+import typography from '../../brand/typography.json'
+
 export type SpecFont = 'jost' | 'cormorant' | 'tenor' | 'hand'
 // cap: 'upper' — капсом; 'hand' — велика рукописна перша літера заголовка (сет 6)
 export type SpecBlock = { role: 'kicker' | 'title'; text: string; font: SpecFont; size: number; lh: number; gold: number[]; cap?: 'upper' | 'hand' | null }
@@ -8,13 +10,14 @@ export type PhotoSpec = { v: 1; x: number; y: number; w: number; veil: number | 
 // Розміри файлу, який малює сервер (рамка, зони інтерфейсу сторіз) — DOM-прев'ю будуємо в тих самих пікселях і масштабуємо
 export type SpecFrame = { w: number; h: number; pad: number; inset: number }
 
-export const SPEC_FONT: Record<SpecFont, { name: string; family: string; weight: number; space: number; script: boolean; asc: number; desc: number }> = {
-  // Рішення Іри 07.12.2026: усі пости — Jost Light (файл /fonts/Jost-Light.ttf; і ї є ґ добудовані з Nunito Sans Light). Решта — лише для старих спек
-  jost: { name: 'Jost Light', family: '"Jost Light", sans-serif', weight: 300, space: 0.3, script: false, asc: 1.07, desc: 0.375 },
-  cormorant: { name: 'Cormorant', family: '"Cormorant Garamond", serif', weight: 500, space: 0.234, script: false, asc: 0.924, desc: 0.287 },
-  tenor: { name: 'Tenor', family: '"Tenor Sans", sans-serif', weight: 400, space: 0.35, script: false, asc: 0.92, desc: 0.25 },
-  hand: { name: 'Рукописний', family: '"Marck Script", cursive', weight: 400, space: 0.48, script: true, asc: 0.864, desc: 0.385 },
-}
+// ЄДИНЕ ДЖЕРЕЛО — brand/typography.json (копія projects/travellab-brand). Jost Light усюди (рішення Влада 18.12.2026);
+// ключі cormorant / tenor / hand — лише для старих збережених спек, малюються Jost
+export const SPEC_FONT: Record<SpecFont, { name: string; family: string; weight: number; space: number; script: boolean; asc: number; desc: number }> = Object.fromEntries(
+  (Object.keys(typography.legacyWeights) as SpecFont[]).map((k) => [k, { name: 'Jost Light', family: `"${typography.family}", sans-serif`, weight: typography.legacyWeights[k], space: typography.metrics.space, script: false, asc: typography.metrics.asc, desc: typography.metrics.desc }]),
+) as never
+// Ієрархія вагою — копія weightOf з server/typo.ts: надпис зверху — label (Medium), заголовок — display (Light)
+export const weightOf = (font: SpecFont, role: 'kicker' | 'title') =>
+  font === 'jost' ? (role === 'kicker' ? typography.roles.label.weight : typography.roles.display.weight) : (SPEC_FONT[font] ?? SPEC_FONT.jost).weight
 
 // Рукописна велика літера — копія CAP / CAP_OK / capBox з server/typo.ts
 export const CAP = { font: 'hand' as SpecFont, scale: 2, drop: 0.42, kern: 0.03 }
@@ -23,7 +26,8 @@ export const capLetter = (text: string) => {
   const c = text.trimStart()[0]?.toUpperCase()
   return c && CAP_OK.has(c) ? c : null
 }
-export const capOf = (b: SpecBlock) => (b.cap === 'hand' && b.role === 'title' && !(SPEC_FONT[b.font] ?? SPEC_FONT.jost).script ? capLetter(b.text) : null)
+// З 18.12.2026 рукописної літери немає — старе cap:'hand' ігнорується (копія server/typo.ts)
+export const capOf = (_b: SpecBlock): string | null => null
 export function capBox(titleFont: SpecFont, size: number, lh: number) {
   const t = SPEC_FONT[titleFont] ?? SPEC_FONT.jost
   const c = SPEC_FONT[CAP.font]
@@ -68,7 +72,7 @@ export function blockLines(text: string): (Word[][] | null)[] {
 
 // Кегль / розрядка / відступ між словами в пікселях файлу
 export function blockLook(b: SpecBlock, f: SpecFrame) {
-  const font = SPEC_FONT[b.font] ?? SPEC_FONT.jost
+  const font = { ...(SPEC_FONT[b.font] ?? SPEC_FONT.jost), weight: weightOf(b.font, b.role) }
   const size = Math.max(8, Math.round(b.size * (f.w - 2 * f.pad)))
   const upper = !font.script && b.cap === 'upper'
   const track = upper ? TRACK_UPPER * size : 0
@@ -131,7 +135,7 @@ export function applyPreset(spec: PhotoSpec, p: Preset, cover: boolean): PhotoSp
   const blocks = spec.blocks.flatMap((b): SpecBlock[] => {
     if (b.role === 'kicker') return p.kicker ? [{ ...b, font: p.kicker.font, size: p.kicker.size, lh: p.kicker.lh, cap: p.kicker.cap === 'upper' ? 'upper' : null }] : []
     const L = cover ? p.title : p.caption
-    return [{ ...b, font: L.font, size: r4(L.size * (cover && b.text.length > LONG ? LONG_MUL : 1)), lh: L.lh, cap: L.cap === 'upper' ? 'upper' : L.cap === 'hand' && cover ? 'hand' : null }]
+    return [{ ...b, font: L.font, size: r4(L.size * (cover && b.text.length > LONG ? LONG_MUL : 1)), lh: L.lh, cap: L.cap === 'upper' ? 'upper' : null }]
   })
   return { ...spec, blocks }
 }

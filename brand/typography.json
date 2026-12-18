@@ -1,0 +1,80 @@
+{
+  "_": "ЄДИНЕ ДЖЕРЕЛО ШРИФТІВ TravelLab. Рішення Влада 18.12.2026: Jost Light — єдиний шрифт усюди (апка, пости, обкладинки, відео, водяний знак, сайт). Ієрархія — вагою, розміром і капсом з розрядкою в межах Jost. Редагувати ТІЛЬКИ тут (projects/travellab-brand), далі `node sync.mjs` розкладає копії в апку й сайт.",
+  "family": "Jost",
+  "files": {
+    "300": "Jost-Light",
+    "400": "Jost-Regular",
+    "500": "Jost-Medium",
+    "600": "Jost-SemiBold"
+  },
+  "metrics": {
+    "space": 0.3,
+    "asc": 1.07,
+    "desc": 0.375
+  },
+  "roles": {
+    "display": {
+      "weight": 300,
+      "track": 0,
+      "upper": false,
+      "lh": 1.2,
+      "note": "заголовок / обкладинка / великий рядок"
+    },
+    "sub": {
+      "weight": 400,
+      "track": 0.01,
+      "upper": false,
+      "lh": 1.3,
+      "note": "підзаголовок, підпис, цитата"
+    },
+    "label": {
+      "weight": 500,
+      "track": 0.16,
+      "upper": true,
+      "lh": 1.3,
+      "note": "мітка / надпис зверху / навігація: капс з розрядкою"
+    },
+    "body": {
+      "weight": 300,
+      "track": 0,
+      "upper": false,
+      "lh": 1.5,
+      "note": "основний текст"
+    },
+    "cta": {
+      "weight": 500,
+      "track": 0.2,
+      "upper": true,
+      "lh": 1.3,
+      "note": "заклик / кнопка"
+    }
+  },
+  "legacyWeights": {
+    "jost": 300,
+    "cormorant": 300,
+    "tenor": 400,
+    "hand": 300
+  },
+  "legacyNote": "Старі збережені спеки Іри мають font: cormorant | tenor | hand — вони малюються Jost (вага з legacyWeights); рукописної першої літери більше немає.",
+  "forbidden": [
+    "Cormorant",
+    "Tenor",
+    "Marck",
+    "Prata",
+    "Buongiorno",
+    "Nunito",
+    "Playfair",
+    "Montserrat",
+    "Lora",
+    "Georgia"
+  ],
+  "videoRoles": {
+    "hook": "display",
+    "title": "display",
+    "word": "display",
+    "num": "display",
+    "sub": "sub",
+    "label": "label"
+  },
+  "videoLh": 1.3
+}

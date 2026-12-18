@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import satori from 'satori'
 import sharp, { type OverlayOptions } from 'sharp'
 import { getSettings } from './http.js'
-import { loadFonts } from './typo.js'
+import { loadFonts, TYPO } from './typo.js'
 
 // Водяні знаки Іри (план §17), шампань-золото, на кожне фото:
 // wm1 — горизонтальний «TRAVEL LAB ─✦─ PRIVATE TRAVEL CONCIERGE» (обкладинки / знайомство)
@@ -65,7 +65,7 @@ type El = { type: string; props: Record<string, unknown> }
 const el = (type: string, style: Record<string, unknown>, children?: unknown, extra: Record<string, unknown> = {}): El => ({ type, props: { style, children, ...extra } })
 const star = (s: number, style: Record<string, unknown> = {}) => el('img', { width: s, height: s, ...style }, undefined, { src: starUrl(), width: s, height: s })
 const caps = (text: string, size: number, spacing = '0.18em', style: Record<string, unknown> = {}) =>
-  el('div', { fontFamily: 'Tenor Sans', fontSize: size, letterSpacing: spacing, textTransform: 'uppercase', ...style }, text)
+  el('div', { fontFamily: TYPO.family, fontWeight: TYPO.roles.label.weight, fontSize: size, letterSpacing: spacing, textTransform: 'uppercase', ...style }, text)
 
 // Заглушка-імітація: макет у 600 px завширшки, далі обрізаємо прозорі поля
 function stubLayout(k: WmKind): { root: El; w: number; h: number } {
@@ -92,7 +92,7 @@ function stubLayout(k: WmKind): { root: El; w: number; h: number } {
       const y = D / 2 - r * Math.cos(rad)
       return el('div', {
         position: 'absolute', left: x - fs / 2, top: y - fs / 2, width: fs, height: fs, display: 'flex', alignItems: 'center', justifyContent: 'center',
-        fontFamily: 'Tenor Sans', fontSize: fs, transform: `rotate(${a}deg)`,
+        fontFamily: TYPO.family, fontWeight: TYPO.roles.label.weight, fontSize: fs, transform: `rotate(${a}deg)`,
       }, ch === ' ' ? ' ' : ch)
     })
     const ring = (rr: number) => el('div', { position: 'absolute', left: D / 2 - rr, top: D / 2 - rr, width: rr * 2, height: rr * 2, borderRadius: rr, border: `2px solid ${GOLD}` })
@@ -104,7 +104,7 @@ function stubLayout(k: WmKind): { root: El; w: number; h: number } {
   }
   const root = el('div', { width: W * 1.5, height: 260, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', color: GOLD }, [
     el('div', { display: 'flex', alignItems: 'flex-start' }, [
-      el('div', { fontFamily: 'Cormorant Garamond', fontWeight: 500, fontSize: 114, lineHeight: 1 }, 'Travel Lab'),
+      el('div', { fontFamily: TYPO.family, fontWeight: TYPO.roles.display.weight, fontSize: 114, lineHeight: 1 }, 'Travel Lab'),
       star(40, { marginLeft: 10, marginTop: -6 }),
     ]),
     caps('Private Travel Concierge', 27, '0.2em', { marginTop: 14 }),

@@ -14,7 +14,7 @@
         "httpMethod": "POST",
         "path": "travellab-photo-text",
         "authentication": "headerAuth",
-        "responseMode": "lastNode",
+        "responseMode": "responseNode",
         "options": {}
       },
       "webhookId": "7c41d2e9-5b8a-4f36-9e1d-tl-photo-text",
@@ -35,7 +35,7 @@
         0
       ],
       "parameters": {
-        "jsCode": "const b = $json.body || {};\nconst head = 'Платформа: ' + (b.platform || '') + '\\nГотель / місце з бази: ' + (b.hotel || '—') + '\\n\\nТекст поста:\\n' + String(b.text || '').slice(0, 3000);\nif (b.role === 'captions') {\n  const urls = Array.isArray(b.image_urls) ? b.image_urls.slice(0, 9) : [];\n  if (!b.text || !urls.length) throw new Error('потрібні text і image_urls');\n  const content = [{ type: 'text', text: head + '\\n\\nФото слайдів (' + urls.length + ' шт.) — нижче по черзі.' }];\n  urls.forEach((u, i) => { content.push({ type: 'text', text: 'Фото ' + (i + 1) + ':' }); content.push({ type: 'image_url', image_url: { url: u, detail: 'low' } }); });\n  return [{ json: { body: {\n    model: 'gpt-4.1', temperature: 0.5, response_format: { type: 'json_object' },\n    messages: [ { role: 'system', content: \"Ти пишеш короткі підписи НА ФОТО каруселі Іри Стойко (TravelLab — кураторка сімейного острівного відпочинку, Instagram / Telegram).\\nТобі дають текст поста і фото слайдів 2, 3, … по черзі (обкладинка вже має свій заголовок — його не повторюй).\\nПоверни СТРОГО JSON: {\\\"captions\\\": [{\\\"title\\\": \\\"...\\\", \\\"zone\\\": \\\"top\\\" | \\\"bottom\\\"}, ...]} — рівно стільки елементів, скільки фото, у тому ж порядку.\\n\\ntitle — підпис саме до ЦЬОГО фото:\\n- українською, з великої літери, 2–6 слів, до 32 знаків, без крапки в кінці;\\n- що конкретно видно на фото і чим це корисно (напр. «Вілла з власним басейном», «Вечеря біля моря», «Дитячий клуб біля пляжу»);\\n- деталі, яких не видно на фото, — лише якщо вони є в тексті поста; нічого не вигадуй (цифри, ціни, послуги);\\n- підписи в каруселі різні між собою, без повторів слів-штампів;\\n- спокійний тон Іри: без реклами, без «найкращий / рідкісний / мало де / унікальний / неймовірний», без знаків оклику, емодзі, хештегів і лапок.\\n\\nzone — де на цьому фото менше деталей і НЕМАЄ людей, облич, дітей: \\\"top\\\" або \\\"bottom\\\".\" }, { role: 'user', content } ],\n  } } }];\n}\nif (!b.text || !b.image_url) throw new Error('потрібні text і image_url');\nreturn [{ json: { body: {\n  model: 'gpt-4.1',\n  temperature: 0.5,\n  response_format: { type: 'json_object' },\n  messages: [\n    { role: 'system', content: \"Ти пишеш короткий текст НА ФОТО для поста Іри Стойко (TravelLab — кураторка сімейного острівного відпочинку, Instagram / Telegram).\\nПоверни СТРОГО JSON: {\\\"kicker\\\": \\\"...\\\", \\\"title\\\": \\\"...\\\", \\\"zone\\\": \\\"top\\\" | \\\"bottom\\\"}.\\n\\ntitle — головний рядок на фото (шрифт Prata):\\n- українською, з великої літери, 3–8 слів, до 45 знаків, без крапки в кінці;\\n- найсильніша КОНКРЕТНА деталь з поста (що саме там є / для кого / що відчуєш), а не загальна категорія на кшталт «готелі для дорослих»; зрозуміла без підпису;\\n- тільки факти з тексту поста — нічого не вигадуй (цифри, ціни, послуги — лише якщо вони є в тексті);\\n- спокійний тон Іри, як порада подрузі: без реклами, без «найкращий / рідкісний / мало де / унікальний / неймовірний», без знаків оклику, емодзі, хештегів і лапок;\\n- не повторюй дослівно перше речення посту.\\n\\nkicker — дрібний рядок над заголовком (шрифт Tenor Sans, капсом): місце або готель, напр. «Мальдіви · Avani+ Fares», «Корфу · Ikos Odisia». До 32 знаків (якщо довше — лише назва готелю). Якщо в базі є готель — kicker обов'язковий. Якщо пост не про конкретне місце — порожній рядок.\\n\\nzone — де на фото менше деталей і НЕМАЄ людей, облич, дітей: \\\"top\\\" або \\\"bottom\\\". Текст не має лягати на людей.\" },\n    { role: 'user', content: [ { type: 'text', text: head }, { type: 'image_url', image_url: { url: b.image_url, detail: 'low' } } ] },\n  ],\n} } }];"
+        "jsCode": "const b = $json.body || {};\nconst head = 'Платформа: ' + (b.platform || '') + '\\nГотель / місце з бази: ' + (b.hotel || '—') + '\\n\\nТекст поста:\\n' + String(b.text || '').slice(0, 3000);\nif (b.role === 'story') {\n  const sl = Array.isArray(b.slides) ? b.slides.slice(0, 10) : [];\n  if (!b.text || !sl.length) throw new Error('потрібні text і slides');\n  const n = sl.length;\n  const content = [{ type: 'text', text: head + '\\n\\nКарусель: ' + n + ' фото (N = ' + n + '), нижче по черзі.' }];\n  sl.forEach((s, i) => {\n    let label = 'Слайд ' + (i + 1) + (i === 0 ? ' (обкладинка)' : '') + (n > 1 && i === n - 1 ? ' (фінал)' : '');\n    if (s.video) label += ' — кадр з відео, текст стоїть на всьому кліпі';\n    if (s.fixed) label += ' — текст Іри (не змінювати): «' + String(s.fixed).replace(/\\n/g, ' / ') + '»';\n    content.push({ type: 'text', text: label + ':' });\n    if (s.image_url) content.push({ type: 'image_url', image_url: { url: s.image_url, detail: 'low' } });\n  });\n  return [{ json: { body: {\n    model: 'gpt-4.1', temperature: 0.5, response_format: { type: 'json_object' },\n    messages: [ { role: 'system', content: \"Ти пишеш текст НА ФОТО каруселі для поста Іри Стойко (TravelLab — кураторка сімейного острівного відпочинку, Instagram / Telegram).\\nКарусель — це ПРОДОВЖЕННЯ тексту поста однією історією: хто гортає слайди, має коротко отримати суть поста, навіть не читаючи підпис.\\nТобі дають платформу, готель / місце з бази, текст поста і N фото по черзі (номер слайда; чи це кадр з відео; чи на слайді вже є текст Іри).\\n\\nСпершу для себе:\\n- theses — 2–6 головних думок поста в порядку тексту, кожна 3–8 слів, лише з тексту поста;\\n- post_cta — заклик з тексту поста дослівно (напишіть, зберігайте, звертайтесь…) або \\\"\\\", якщо його нема.\\n\\nДуга каруселі:\\n1) Слайд 1 (обкладинка) — гачок: головна думка поста через КОНКРЕТНУ деталь з тексту (що саме там є / для кого / що людина відчує).\\n   3–8 слів, до 45 знаків. Не назва готелю, не опис фото, не дослівно перше речення поста; без абстракцій замість деталі\\n   («комфорт», «враження», «перезавантаження», «атмосфера» самі по собі — це не гачок).\\n   НЕ починай з «Для …» — це шаблон. Ходи гачка: обіцянка відчуття, контраст, спостереження, коротке твердження.\\n   kicker — дрібний рядок над гачком: місце або готель з бази («Мальдіви · Avani+ Fares»), до 32 знаків; пост не про конкретне місце — \\\"\\\".\\n2) Слайди 2…N−1 — кожен несе ОДНУ тезу поста, у порядку тексту поста, коротко і своїми словами (не копія речення).\\n   Пріоритет — найсильніші думки поста (те, що пост доводить: для кого, чому варто, що особливого), а не дрібні деталі.\\n   Теза НЕ мусить описувати фото — вона не має йому суперечити. Якщо на фото видно те, про що є теза (вілла — теза про вілли,\\n   діти — теза про дітей, йога — теза про ритуали), став саме її на цей слайд: відповідність фото важливіша за порядок тез.\\n   Решту тез — у порядку тексту поста. Порядок фото не міняй.\\n   role \\\"place\\\" (нейтральний рядок з місцем з бази, напр. «Baa Atoll, Мальдіви») — лише коли тези поста вже закінчились; нічого не вигадуй.\\n   ЗАБОРОНЕНО описувати кадр («Вечеря біля моря», «Захід сонця серед пальм», «Басейн для відпочинку») — людина це й так бачить.\\n   Рядок каже, ЩО ЦЕ ДАЄ або ЧОМУ це важливо — за думкою поста.\\n   Тон — як у власних слайдах Іри (лише приклад тону, не копіюй): «Мальдіви, на яких не буде нудно», «Природа тут — не декорація»,\\n   «Острів, який вартий своєї ціни», «Щасливі діти. Щасливі батьки», «Відновлення у власному ритмі».\\n3) Слайд N (фінал, якщо слайдів 2 і більше) — role \\\"cta\\\": один м'який рядок-запрошення, що логічно випливає з думки поста.\\n   - У пості є свій заклик (post_cta) — відлуння тієї ж дії іншими словами: не дубль і не інша дія (пост каже «зберігайте» — не пиши «напишіть»).\\n   - Заклику нема — одна з формул: «Напишіть — підкажу», «Збережіть, щоб не загубити», «Напишіть, куди хочете».\\n     Instagram — доречні «збережіть» і «напишіть»; Telegram — краще «напишіть».\\n   - Заклик рівно один і лише на фіналі; на обкладинці й інших слайдах закликів нема.\\nКількість: 1 слайд — лише гачок; cover_cta — короткий заклик (до 32 знаків), ЛИШЕ якщо він природно випливає з думки, інакше \\\"\\\".\\n2 слайди — гачок + заклик. 3 і більше — гачок, тези, заклик.\\n\\nСлайди з текстом Іри: якщо біля слайда написано «текст Іри», цей слайд готовий — не переписуй його, поверни role \\\"ira\\\" з її текстом\\n(для обкладинки — \\\"cover\\\": null). Будуй дугу навколо: не повторюй її думок і слів; Іра написала обкладинку — гачок не потрібен;\\nІра написала фінал — заклик не пиши, вона вже завершила.\\n\\nДля всіх рядків:\\n- українською, з великої літери, без крапки в кінці; слайди 2…N — 2–6 слів, до 32 знаків;\\n- лише факти з тексту поста і бази — нічого не вигадуй (цифри, ціни, послуги, сезони, відстані);\\n- без першої особи про візит («я була», «мої діти», «помітила», «відкрила для себе») — навіть якщо так написано в пості;\\n- спокійний тон Іри, як порада подрузі: без реклами; без «рай», «мрія», «унікальний», «найкращий», «неймовірний», «ідеальний», «єдиний»,\\n  «мало де», «без компромісів»; без знаків оклику, емодзі, хештегів, лапок;\\n- слова між слайдами не повторюються (крім назви місця);\\n- не пиши «гортай», стрілки чи номери слайдів — їх додає дизайн.\\n\\nzone — де на фото менше деталей і НЕМАЄ людей, облич, дітей: \\\"top\\\" або \\\"bottom\\\".\\n\\nseen — що видно на фото слайда, 3–6 слів (для перевірки, що title не переказує кадр).\\n\\nПоверни СТРОГО JSON:\\n{\\\"theses\\\": [\\\"...\\\"], \\\"post_cta\\\": \\\"...\\\", \\\"cover\\\": {\\\"seen\\\": \\\"...\\\", \\\"kicker\\\": \\\"...\\\", \\\"title\\\": \\\"...\\\", \\\"zone\\\": \\\"top\\\"},\\n \\\"slides\\\": [{\\\"n\\\": 2, \\\"seen\\\": \\\"...\\\", \\\"role\\\": \\\"thesis\\\" | \\\"place\\\" | \\\"cta\\\" | \\\"ira\\\", \\\"title\\\": \\\"...\\\", \\\"zone\\\": \\\"bottom\\\"}], \\\"cover_cta\\\": \\\"\\\"}\\nslides — рівно N−1 елементів (слайди 2…N по порядку); для 1 слайда — [].\" }, { role: 'user', content } ],\n  } } }];\n}\nif (b.role === 'captions') {\n  const urls = Array.isArray(b.image_urls) ? b.image_urls.slice(0, 9) : [];\n  if (!b.text || !urls.length) throw new Error('потрібні text і image_urls');\n  const content = [{ type: 'text', text: head + '\\n\\nФото слайдів (' + urls.length + ' шт.) — нижче по черзі.' }];\n  urls.forEach((u, i) => { content.push({ type: 'text', text: 'Фото ' + (i + 1) + ':' }); content.push({ type: 'image_url', image_url: { url: u, detail: 'low' } }); });\n  return [{ json: { body: {\n    model: 'gpt-4.1', temperature: 0.5, response_format: { type: 'json_object' },\n    messages: [ { role: 'system', content: \"Ти пишеш короткі підписи НА ФОТО каруселі Іри Стойко (TravelLab — кураторка сімейного острівного відпочинку, Instagram / Telegram).\\nТобі дають текст поста і фото слайдів 2, 3, … по черзі (обкладинка вже має свій заголовок — його не повторюй).\\nПоверни СТРОГО JSON: {\\\"captions\\\": [{\\\"title\\\": \\\"...\\\", \\\"zone\\\": \\\"top\\\" | \\\"bottom\\\"}, ...]} — рівно стільки елементів, скільки фото, у тому ж порядку.\\n\\ntitle — підпис саме до ЦЬОГО фото:\\n- українською, з великої літери, 2–6 слів, до 32 знаків, без крапки в кінці;\\n- що конкретно видно на фото і чим це корисно (напр. «Вілла з власним басейном», «Вечеря біля моря», «Дитячий клуб біля пляжу»);\\n- деталі, яких не видно на фото, — лише якщо вони є в тексті поста; нічого не вигадуй (цифри, ціни, послуги);\\n- підписи в каруселі різні між собою, без повторів слів-штампів;\\n- спокійний тон Іри: без реклами, без «найкращий / рідкісний / мало де / унікальний / неймовірний», без знаків оклику, емодзі, хештегів і лапок.\\n\\nzone — де на цьому фото менше деталей і НЕМАЄ людей, облич, дітей: \\\"top\\\" або \\\"bottom\\\".\" }, { role: 'user', content } ],\n  } } }];\n}\nif (!b.text || !b.image_url) throw new Error('потрібні text і image_url');\nreturn [{ json: { body: {\n  model: 'gpt-4.1',\n  temperature: 0.5,\n  response_format: { type: 'json_object' },\n  messages: [\n    { role: 'system', content: \"Ти пишеш короткий текст НА ФОТО для поста Іри Стойко (TravelLab — кураторка сімейного острівного відпочинку, Instagram / Telegram).\\nПоверни СТРОГО JSON: {\\\"kicker\\\": \\\"...\\\", \\\"title\\\": \\\"...\\\", \\\"zone\\\": \\\"top\\\" | \\\"bottom\\\"}.\\n\\ntitle — головний рядок на фото (шрифт Jost Light):\\n- українською, з великої літери, 3–8 слів, до 45 знаків, без крапки в кінці;\\n- найсильніша КОНКРЕТНА деталь з поста (що саме там є / для кого / що відчуєш), а не загальна категорія на кшталт «готелі для дорослих»; зрозуміла без підпису;\\n- тільки факти з тексту поста — нічого не вигадуй (цифри, ціни, послуги — лише якщо вони є в тексті);\\n- спокійний тон Іри, як порада подрузі: без реклами, без «найкращий / рідкісний / мало де / унікальний / неймовірний», без знаків оклику, емодзі, хештегів і лапок;\\n- не повторюй дослівно перше речення посту.\\n\\nkicker — дрібний рядок над заголовком (Jost Medium капсом з розрядкою): місце або готель, напр. «Мальдіви · Avani+ Fares», «Корфу · Ikos Odisia». До 32 знаків (якщо довше — лише назва готелю). Якщо в базі є готель — kicker обов'язковий. Якщо пост не про конкретне місце — порожній рядок.\\n\\nzone — де на фото менше деталей і НЕМАЄ людей, облич, дітей: \\\"top\\\" або \\\"bottom\\\". Текст не має лягати на людей.\" },\n    { role: 'user', content: [ { type: 'text', text: head }, { type: 'image_url', image_url: { url: b.image_url, detail: 'low' } } ] },\n  ],\n} } }];"
       }
     },
     {
@@ -56,7 +56,7 @@
         "specifyBody": "json",
         "jsonBody": "={{ JSON.stringify($json.body) }}",
         "options": {
-          "timeout": 45000
+          "timeout": 60000
         }
       },
       "credentials": {
@@ -67,8 +67,8 @@
       }
     },
     {
-      "id": "code-parse-text",
-      "name": "Code - Parse Text",
+      "id": "code-lint-story",
+      "name": "Code - Lint Story",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
@@ -76,7 +76,97 @@
         0
       ],
       "parameters": {
-        "jsCode": "let o = {};\ntry { o = JSON.parse($json.choices[0].message.content); } catch (e) { o = {}; }\nconst clean = (s, n) => String(s || '').replace(/[«»\"#!]/g, '').replace(/\\s+/g, ' ').replace(/[.\\s]+$/, '').trim().slice(0, n);\nconst cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);\nconst zoneOf = (z) => (z === 'top' || z === 'bottom' ? z : null);\nif (($('Webhook').first().json.body || {}).role === 'captions') {\n  const list = Array.isArray(o.captions) ? o.captions : [];\n  return [{ json: { captions: list.map((c) => ({ title: cap(clean(c && c.title, 48)), zone: zoneOf(c && c.zone) })) } }];\n}\nlet title = clean(o.title, 70);\ntitle = title.charAt(0).toUpperCase() + title.slice(1);\nlet kicker = clean(o.kicker, 80);\nif (kicker.length > 34 && kicker.includes('·')) kicker = kicker.split('·').pop().trim(); // задовге «Країна · Готель» → лише готель\nif (kicker.length > 34) kicker = '';\nreturn [{ json: { title, kicker, zone: o.zone === 'top' || o.zone === 'bottom' ? o.zone : null } }];"
+        "jsCode": "const BAD = /(?<![\\p{L}])(?:раю?|мрі[яїюй]\\p{L}*|унікальн\\p{L}*|найкращ\\p{L}*|неймовірн\\p{L}*|ідеальн\\p{L}*|єдин(?:ий|а|е|им|ого)|мало\\s+де|без\\s+компромісів|розкішн\\p{L}*|чарівн\\p{L}*|незабутн\\p{L}*|казков\\p{L}*)(?![\\p{L}])|знижк|\\d+\\s*(?:\\$|грн|usd|€)/iu;\nconst EXP = /(?<![\\p{L}])(?:я\\s+(?:була|бачила|відкрила|спробувала|перевіряла)|мо(?:я|ї|їх|єї)\\s+(?:діт|донь|сім)|помітила|звернула\\s+увагу|особисто|зі?\\s+власного\\s+досвіду|ми\\s+(?:були|їздили|відпочивали))/iu;\nconst CTA = /(?<![\\p{L}])(?:напиш\\p{L}*|пиш(?:іть|и)|збереж\\p{L}*|зберіга\\p{L}*|підкаж\\p{L}*|дірект\\p{L}*|директ\\p{L}*|звертай\\p{L}*|питайте|запитайте|перешл\\p{L}*|поділіться|забронюй\\p{L}*|бронюйте)(?![\\p{L}])/iu;\nconst STOP = new Set(['який','яка','яке','які','тільки','також','навіть','більше','дуже','можна','треба','щоб','коли','тому','якщо','своїх','свого','своєї','своїм','вашої','ваших','для','від','біля','серед','через','після','перед','разом','кожен','кожного','цього','цей','тут','там','без','вас','вам','ваш','ваша','ваше','свій','своє','своя']);\nconst words = (s) => String(s || '').toLowerCase().match(/[\\p{L}'’ʼ-]+/gu) || [];\nconst stems = (s, min = 5) => words(s).filter((w) => w.length >= min && !STOP.has(w)).map((w) => w.slice(0, 5));\nconst clean = (s, n) => String(s || '').replace(/[«»\"“”„#!]/g, '').replace(/[\\u{1F300}-\\u{1FAFF}\\u{2600}-\\u{27BF}\\u{FE0F}]/gu, '').replace(/\\s+/g, ' ').replace(/[.\\s]+$/, '').trim().slice(0, n);\nconst cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);\nconst zoneOf = (z) => (z === 'top' || z === 'bottom' ? z : null);\n\nfunction lintStory(out, b, fixed) {\n  const n = fixed.length;\n  const err = [];\n  const lines = [];\n  if (out.cover) {\n    const t = out.cover.title;\n    const w = words(t).length;\n    if (!t) err.push('Обкладинка: порожній гачок');\n    else {\n      if (w < 3 || w > 8) err.push('Обкладинка «' + t + '»: ' + w + ' слів, треба 3–8');\n      if (t.length > 45) err.push('Обкладинка «' + t + '»: ' + t.length + ' знаків, треба до 45');\n      if (/^для\\s/i.test(t)) err.push('Обкладинка «' + t + '»: не починай гачок з «Для…» — це шаблон');\n    }\n    lines.push({ k: 1, text: t, own: true, role: 'hook', seen: out.cover.seen });\n  } else lines.push({ k: 1, text: fixed[0] || '', own: false });\n  out.slides.forEach((s, i) => {\n    const k = i + 2;\n    if (s.role === 'ira') { lines.push({ k, text: s.title, own: false }); return; }\n    const w = words(s.title).length;\n    if (!s.title) err.push('Слайд ' + k + ': порожній рядок');\n    else {\n      if (w > 6) err.push('Слайд ' + k + ' «' + s.title + '»: ' + w + ' слів, треба до 6');\n      if (s.title.length > 32) err.push('Слайд ' + k + ' «' + s.title + '»: ' + s.title.length + ' знаків, треба до 32');\n    }\n    lines.push({ k, text: s.title, own: true, role: s.role, seen: s.seen });\n  });\n  // Рядків-місць — не більше одного, поки є невикористані тези поста\n  const places = out.slides.filter((s) => s.role === 'place').length;\n  const used = out.slides.filter((s) => s.role === 'thesis').length;\n  if (places > 1 && out.theses.length > used) err.push('Рядків-місць ' + places + ', а тези поста ще лишились — дай тези замість «місць»');\n  if (out.cover_cta) lines.push({ k: 1, text: out.cover_cta, own: true, role: 'cta' });\n  const own = lines.filter((l) => l.own && l.text);\n  for (const l of own) {\n    if (BAD.test(l.text)) err.push('Слайд ' + l.k + ' «' + l.text + '»: кліше / реклама');\n    if (EXP.test(l.text)) err.push('Слайд ' + l.k + ' «' + l.text + '»: перша особа / вигаданий досвід (R-010)');\n    if (/гортай|→|➡|свайп/i.test(l.text)) err.push('Слайд ' + l.k + ': «гортай» / стрілку додає дизайн, не пиши');\n    // Переказ кадру: рядок майже збігається з тим, що модель сама бачить на фото\n    const ls = [...new Set(stems(l.text, 4))];\n    const vs = new Set(stems(l.seen, 4));\n    if (l.role !== 'cta' && l.role !== 'place' && ls.length >= 2 && ls.filter((x) => vs.has(x)).length / ls.length >= 0.5) err.push('Слайд ' + l.k + ' «' + l.text + '»: описує кадр («' + l.seen + '») — скажи, що це дає, за думкою поста');\n  }\n  // Заклик: рівно один і лише на фіналі (для 1 слайда — лише в cover_cta)\n  for (const l of own) {\n    if (!CTA.test(l.text)) continue;\n    const okPlace = (n > 1 && l.k === n) || (n === 1 && l.role === 'cta');\n    if (!okPlace) err.push('Слайд ' + l.k + ' «' + l.text + '»: заклик не на фіналі — заклик лише на останньому слайді');\n  }\n  if (n > 1 && !fixed[n - 1]) {\n    const last = own.find((l) => l.k === n);\n    if (!last || !CTA.test(last.text)) err.push('Фінал (слайд ' + n + '): має бути один м\\'який заклик');\n  }\n  // Повтори слів між слайдами (крім назви місця)\n  const place = new Set(stems((b.hotel || '') + ' ' + (out.cover ? out.cover.kicker : '') + ' ' + out.slides.filter((s) => s.role === 'place').map((s) => s.title).join(' '), 4));\n  const seen = new Map();\n  for (const l of lines.filter((x) => x.text && x.role !== 'place')) {\n    for (const st of new Set(stems(l.text))) {\n      if (place.has(st)) continue;\n      const prev = seen.get(st);\n      if (!prev) { seen.set(st, l); continue; }\n      if (prev.k !== l.k && (l.own || prev.own)) err.push('Повтор слова «' + st + '…» на слайдах ' + prev.k + ' і ' + l.k);\n    }\n  }\n  // Схожість із реченнями поста: рядок не має бути майже дослівною копією\n  const sents = String(b.text || '').split(/(?<=[.!?…])\\s+|\\n+/).map((s) => s.trim()).filter(Boolean);\n  for (const l of own) {\n    const ls = [...new Set(stems(l.text, 4))];\n    if (ls.length < 4) continue;\n    for (const s of sents) {\n      const ss = new Set(stems(s, 4));\n      if (ls.filter((x) => ss.has(x)).length / ls.length >= 0.75) { err.push('Слайд ' + l.k + ' «' + l.text + '»: майже дослівно речення поста — коротше і своїми словами'); break; }\n    }\n  }\n  return [...new Set(err)];\n}\n\nfunction parseStory(raw, b) {\n  let o = {};\n  try { o = JSON.parse(raw); } catch (e) { o = {}; }\n  const sl = (Array.isArray(b.slides) ? b.slides : []).slice(0, 10);\n  const n = sl.length;\n  const fixed = sl.map((s) => (s && s.fixed ? String(s.fixed) : null));\n  const c = o.cover && typeof o.cover === 'object' ? o.cover : {};\n  let kicker = clean(c.kicker, 80);\n  if (kicker.length > 34 && kicker.includes('·')) kicker = kicker.split('·').pop().trim();\n  if (kicker.length > 34) kicker = '';\n  const cover = fixed[0] ? null : { kicker, title: cap(clean(c.title, 70)), zone: zoneOf(c.zone), seen: clean(c.seen, 80) };\n  const list = Array.isArray(o.slides) ? o.slides : [];\n  const slides = [];\n  for (let i = 1; i < n; i++) {\n    const x = list.find((e) => e && Number(e.n) === i + 1) || list[i - 1] || {};\n    if (fixed[i]) { slides.push({ title: fixed[i], zone: zoneOf(x.zone), role: 'ira' }); continue; }\n    const role = ['thesis', 'place', 'cta'].includes(x.role) ? x.role : i === n - 1 ? 'cta' : 'thesis';\n    slides.push({ title: cap(clean(x.title, 48)), zone: zoneOf(x.zone), role, seen: clean(x.seen, 80) });\n  }\n  const cover_cta = n === 1 && !fixed[0] ? cap(clean(o.cover_cta, 40)) : '';\n  // post_cta — лише якщо заклик справді є в тексті поста (модель інколи «бачить» заклик, якого нема)\n  const norm = (x) => String(x || '').toLowerCase().replace(/[^\\p{L}\\d]+/gu, ' ').trim();\n  let post_cta = clean(o.post_cta, 200);\n  if (post_cta && !norm(b.text).includes(norm(post_cta).slice(0, 20))) post_cta = '';\n  const out = { cover, slides, cover_cta, theses: Array.isArray(o.theses) ? o.theses.map((t) => clean(t, 80)).slice(0, 8) : [], post_cta };\n  return { out, errors: lintStory(out, b, fixed) };\n}\nconst b = $('Webhook').first().json.body || {};\nconst raw = String(((($json.choices || [])[0] || {}).message || {}).content || '');\nif (b.role !== 'story') {\nlet o = {};\ntry { o = JSON.parse(raw); } catch (e) { o = {}; }\nif (b.role === 'captions') {\n  const list = Array.isArray(o.captions) ? o.captions : [];\n  return [{ json: { retry: false, out: { captions: list.map((c) => ({ title: cap(clean(c && c.title, 48)), zone: zoneOf(c && c.zone) })) } } }];\n}\nlet title = cap(clean(o.title, 70));\nlet kicker = clean(o.kicker, 80);\nif (kicker.length > 34 && kicker.includes('·')) kicker = kicker.split('·').pop().trim(); // задовге «Країна · Готель» → лише готель\nif (kicker.length > 34) kicker = '';\nreturn [{ json: { retry: false, out: { title, kicker, zone: zoneOf(o.zone) } } }];\n}\nconst r = parseStory(raw, b);\nconst req = $('Code - Build Request').first().json.body;\nconst retry = r.errors.length > 0;\nconst fix = 'Перевірка знайшла проблеми:\\n- ' + r.errors.join('\\n- ') + '\\nВиправ саме їх (решту лиши як є) і поверни повний JSON у тому ж форматі.';\nreturn [{ json: {\n  out: { ...r.out, lint: r.errors, attempts: 1 },\n  errors: r.errors.length,\n  retry,\n  retryBody: retry ? { ...req, messages: [...req.messages, { role: 'assistant', content: raw }, { role: 'user', content: fix }] } : null,\n} }];"
+      }
+    },
+    {
+      "id": "if-needs-retry",
+      "name": "IF - Needs Retry",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "retry",
+              "leftValue": "={{ $json.retry }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "http-openai-retry",
+      "name": "HTTP - OpenAI Retry",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1320,
+        -180
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/chat/completions",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "openAiApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.retryBody) }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "credentials": {
+        "openAiApi": {
+          "id": "W0SZsbrcQTP4Dcjx",
+          "name": "n8n_easypanel_p2p_mira"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "code-lint-final",
+      "name": "Code - Lint Final",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1540,
+        -180
+      ],
+      "parameters": {
+        "jsCode": "const BAD = /(?<![\\p{L}])(?:раю?|мрі[яїюй]\\p{L}*|унікальн\\p{L}*|найкращ\\p{L}*|неймовірн\\p{L}*|ідеальн\\p{L}*|єдин(?:ий|а|е|им|ого)|мало\\s+де|без\\s+компромісів|розкішн\\p{L}*|чарівн\\p{L}*|незабутн\\p{L}*|казков\\p{L}*)(?![\\p{L}])|знижк|\\d+\\s*(?:\\$|грн|usd|€)/iu;\nconst EXP = /(?<![\\p{L}])(?:я\\s+(?:була|бачила|відкрила|спробувала|перевіряла)|мо(?:я|ї|їх|єї)\\s+(?:діт|донь|сім)|помітила|звернула\\s+увагу|особисто|зі?\\s+власного\\s+досвіду|ми\\s+(?:були|їздили|відпочивали))/iu;\nconst CTA = /(?<![\\p{L}])(?:напиш\\p{L}*|пиш(?:іть|и)|збереж\\p{L}*|зберіга\\p{L}*|підкаж\\p{L}*|дірект\\p{L}*|директ\\p{L}*|звертай\\p{L}*|питайте|запитайте|перешл\\p{L}*|поділіться|забронюй\\p{L}*|бронюйте)(?![\\p{L}])/iu;\nconst STOP = new Set(['який','яка','яке','які','тільки','також','навіть','більше','дуже','можна','треба','щоб','коли','тому','якщо','своїх','свого','своєї','своїм','вашої','ваших','для','від','біля','серед','через','після','перед','разом','кожен','кожного','цього','цей','тут','там','без','вас','вам','ваш','ваша','ваше','свій','своє','своя']);\nconst words = (s) => String(s || '').toLowerCase().match(/[\\p{L}'’ʼ-]+/gu) || [];\nconst stems = (s, min = 5) => words(s).filter((w) => w.length >= min && !STOP.has(w)).map((w) => w.slice(0, 5));\nconst clean = (s, n) => String(s || '').replace(/[«»\"“”„#!]/g, '').replace(/[\\u{1F300}-\\u{1FAFF}\\u{2600}-\\u{27BF}\\u{FE0F}]/gu, '').replace(/\\s+/g, ' ').replace(/[.\\s]+$/, '').trim().slice(0, n);\nconst cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);\nconst zoneOf = (z) => (z === 'top' || z === 'bottom' ? z : null);\n\nfunction lintStory(out, b, fixed) {\n  const n = fixed.length;\n  const err = [];\n  const lines = [];\n  if (out.cover) {\n    const t = out.cover.title;\n    const w = words(t).length;\n    if (!t) err.push('Обкладинка: порожній гачок');\n    else {\n      if (w < 3 || w > 8) err.push('Обкладинка «' + t + '»: ' + w + ' слів, треба 3–8');\n      if (t.length > 45) err.push('Обкладинка «' + t + '»: ' + t.length + ' знаків, треба до 45');\n      if (/^для\\s/i.test(t)) err.push('Обкладинка «' + t + '»: не починай гачок з «Для…» — це шаблон');\n    }\n    lines.push({ k: 1, text: t, own: true, role: 'hook', seen: out.cover.seen });\n  } else lines.push({ k: 1, text: fixed[0] || '', own: false });\n  out.slides.forEach((s, i) => {\n    const k = i + 2;\n    if (s.role === 'ira') { lines.push({ k, text: s.title, own: false }); return; }\n    const w = words(s.title).length;\n    if (!s.title) err.push('Слайд ' + k + ': порожній рядок');\n    else {\n      if (w > 6) err.push('Слайд ' + k + ' «' + s.title + '»: ' + w + ' слів, треба до 6');\n      if (s.title.length > 32) err.push('Слайд ' + k + ' «' + s.title + '»: ' + s.title.length + ' знаків, треба до 32');\n    }\n    lines.push({ k, text: s.title, own: true, role: s.role, seen: s.seen });\n  });\n  // Рядків-місць — не більше одного, поки є невикористані тези поста\n  const places = out.slides.filter((s) => s.role === 'place').length;\n  const used = out.slides.filter((s) => s.role === 'thesis').length;\n  if (places > 1 && out.theses.length > used) err.push('Рядків-місць ' + places + ', а тези поста ще лишились — дай тези замість «місць»');\n  if (out.cover_cta) lines.push({ k: 1, text: out.cover_cta, own: true, role: 'cta' });\n  const own = lines.filter((l) => l.own && l.text);\n  for (const l of own) {\n    if (BAD.test(l.text)) err.push('Слайд ' + l.k + ' «' + l.text + '»: кліше / реклама');\n    if (EXP.test(l.text)) err.push('Слайд ' + l.k + ' «' + l.text + '»: перша особа / вигаданий досвід (R-010)');\n    if (/гортай|→|➡|свайп/i.test(l.text)) err.push('Слайд ' + l.k + ': «гортай» / стрілку додає дизайн, не пиши');\n    // Переказ кадру: рядок майже збігається з тим, що модель сама бачить на фото\n    const ls = [...new Set(stems(l.text, 4))];\n    const vs = new Set(stems(l.seen, 4));\n    if (l.role !== 'cta' && l.role !== 'place' && ls.length >= 2 && ls.filter((x) => vs.has(x)).length / ls.length >= 0.5) err.push('Слайд ' + l.k + ' «' + l.text + '»: описує кадр («' + l.seen + '») — скажи, що це дає, за думкою поста');\n  }\n  // Заклик: рівно один і лише на фіналі (для 1 слайда — лише в cover_cta)\n  for (const l of own) {\n    if (!CTA.test(l.text)) continue;\n    const okPlace = (n > 1 && l.k === n) || (n === 1 && l.role === 'cta');\n    if (!okPlace) err.push('Слайд ' + l.k + ' «' + l.text + '»: заклик не на фіналі — заклик лише на останньому слайді');\n  }\n  if (n > 1 && !fixed[n - 1]) {\n    const last = own.find((l) => l.k === n);\n    if (!last || !CTA.test(last.text)) err.push('Фінал (слайд ' + n + '): має бути один м\\'який заклик');\n  }\n  // Повтори слів між слайдами (крім назви місця)\n  const place = new Set(stems((b.hotel || '') + ' ' + (out.cover ? out.cover.kicker : '') + ' ' + out.slides.filter((s) => s.role === 'place').map((s) => s.title).join(' '), 4));\n  const seen = new Map();\n  for (const l of lines.filter((x) => x.text && x.role !== 'place')) {\n    for (const st of new Set(stems(l.text))) {\n      if (place.has(st)) continue;\n      const prev = seen.get(st);\n      if (!prev) { seen.set(st, l); continue; }\n      if (prev.k !== l.k && (l.own || prev.own)) err.push('Повтор слова «' + st + '…» на слайдах ' + prev.k + ' і ' + l.k);\n    }\n  }\n  // Схожість із реченнями поста: рядок не має бути майже дослівною копією\n  const sents = String(b.text || '').split(/(?<=[.!?…])\\s+|\\n+/).map((s) => s.trim()).filter(Boolean);\n  for (const l of own) {\n    const ls = [...new Set(stems(l.text, 4))];\n    if (ls.length < 4) continue;\n    for (const s of sents) {\n      const ss = new Set(stems(s, 4));\n      if (ls.filter((x) => ss.has(x)).length / ls.length >= 0.75) { err.push('Слайд ' + l.k + ' «' + l.text + '»: майже дослівно речення поста — коротше і своїми словами'); break; }\n    }\n  }\n  return [...new Set(err)];\n}\n\nfunction parseStory(raw, b) {\n  let o = {};\n  try { o = JSON.parse(raw); } catch (e) { o = {}; }\n  const sl = (Array.isArray(b.slides) ? b.slides : []).slice(0, 10);\n  const n = sl.length;\n  const fixed = sl.map((s) => (s && s.fixed ? String(s.fixed) : null));\n  const c = o.cover && typeof o.cover === 'object' ? o.cover : {};\n  let kicker = clean(c.kicker, 80);\n  if (kicker.length > 34 && kicker.includes('·')) kicker = kicker.split('·').pop().trim();\n  if (kicker.length > 34) kicker = '';\n  const cover = fixed[0] ? null : { kicker, title: cap(clean(c.title, 70)), zone: zoneOf(c.zone), seen: clean(c.seen, 80) };\n  const list = Array.isArray(o.slides) ? o.slides : [];\n  const slides = [];\n  for (let i = 1; i < n; i++) {\n    const x = list.find((e) => e && Number(e.n) === i + 1) || list[i - 1] || {};\n    if (fixed[i]) { slides.push({ title: fixed[i], zone: zoneOf(x.zone), role: 'ira' }); continue; }\n    const role = ['thesis', 'place', 'cta'].includes(x.role) ? x.role : i === n - 1 ? 'cta' : 'thesis';\n    slides.push({ title: cap(clean(x.title, 48)), zone: zoneOf(x.zone), role, seen: clean(x.seen, 80) });\n  }\n  const cover_cta = n === 1 && !fixed[0] ? cap(clean(o.cover_cta, 40)) : '';\n  // post_cta — лише якщо заклик справді є в тексті поста (модель інколи «бачить» заклик, якого нема)\n  const norm = (x) => String(x || '').toLowerCase().replace(/[^\\p{L}\\d]+/gu, ' ').trim();\n  let post_cta = clean(o.post_cta, 200);\n  if (post_cta && !norm(b.text).includes(norm(post_cta).slice(0, 20))) post_cta = '';\n  const out = { cover, slides, cover_cta, theses: Array.isArray(o.theses) ? o.theses.map((t) => clean(t, 80)).slice(0, 8) : [], post_cta };\n  return { out, errors: lintStory(out, b, fixed) };\n}\nconst b = $('Webhook').first().json.body || {};\nconst prev = $('Code - Lint Story').first().json;\nconst raw = String(((($json.choices || [])[0] || {}).message || {}).content || '');\nif (!raw) return [{ json: { out: { ...prev.out, attempts: 2 } } }];\nconst r = parseStory(raw, b);\nconst out = r.errors.length <= prev.errors ? { ...r.out, lint: r.errors, attempts: 2 } : { ...prev.out, attempts: 2 };\nreturn [{ json: { out } }];"
+      }
+    },
+    {
+      "id": "respond-photo-text",
+      "name": "Respond - Photo Text",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1760,
+        0
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json.out) }}",
+        "options": {}
       }
     }
   ],
@@ -107,7 +197,58 @@
       "main": [
         [
           {
-            "node": "Code - Parse Text",
+            "node": "Code - Lint Story",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code - Lint Story": {
+      "main": [
+        [
+          {
+            "node": "IF - Needs Retry",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF - Needs Retry": {
+      "main": [
+        [
+          {
+            "node": "HTTP - OpenAI Retry",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond - Photo Text",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP - OpenAI Retry": {
+      "main": [
+        [
+          {
+            "node": "Code - Lint Final",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code - Lint Final": {
+      "main": [
+        [
+          {
+            "node": "Respond - Photo Text",
             "type": "main",
             "index": 0
           }

@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build",
+    "check:fonts": "node scripts/check-fonts.mjs",
+    "build": "node scripts/check-fonts.mjs && tsc -b && vite build",
     "typecheck": "tsc -b && tsc -p tsconfig.api.json",
     "preview": "vite preview"
   },

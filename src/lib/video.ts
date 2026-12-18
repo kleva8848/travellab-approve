@@ -2,6 +2,8 @@
 // Іра редагує шари — бачить одразу, без перемонтажу; фінальний mp4 збирає воркер з того самого плану.
 // Координати — у кадрі 1080×1920 (як montage-test/stories.py), прев'ю просто масштабує.
 
+import typography from '../../brand/typography.json'
+
 export const VW = 1080
 export const VH = 1920
 export const SAFE_TOP = 250
@@ -10,8 +12,7 @@ export const GOLD = '#C9B27C'
 
 export type LineStyle = 'hook' | 'title' | 'word' | 'num' | 'sub' | 'label'
 
-// Брендові шрифти (Index TravelLab 2026-10-02): Cormorant Garamond замість Prata, Tenor Sans, рукописний.
-// Buongiorno Rastellino не куплений → hand = Marck Script (є кирилиця), ТИМЧАСОВО. Ті самі TTF — у server/fonts (фінальний рендер).
+// Шрифт — лише Jost (brand/typography.json, 18.12.2026). Ключі cormorant / tenor / hand — для старих збережених планів.
 export type FontKey = 'jost' | 'cormorant' | 'tenor' | 'hand'
 
 // Ті самі стилі, що в stories.py (STYLES); font — шрифт за замовчуванням, Іра може змінити на рядку (VLine.font)
@@ -23,14 +24,13 @@ export const STYLES: Record<LineStyle, { name: string; font: FontKey; size: numb
   sub: { name: 'Підпис', font: 'jost', size: 46, gold: false, gap: 12, track: 1, upper: false },
   label: { name: 'Мітка', font: 'jost', size: 38, gold: true, gap: 10, track: 7, upper: true },
 }
-// lh — висота рядка як у Pillow ((ascent+descent)·1.08); scale — множник кегля, щоб шрифти з меншим очком читались як Tenor;
+// lh — висота рядка як у Pillow ((ascent+descent)·1.08); scale — множник кегля, (зараз скрізь 1, Jost);
 // script — рукописний: без розрядки й капсу (рвуть з'єднання літер). Копія — у server/video_layers.ts і montage-test/remount_worker.py
-export const FONT: Record<FontKey, { name: string; family: string; weight: number; lh: number; scale: number; script: boolean }> = {
-  jost: { name: 'Jost Light', family: '"Jost Light", sans-serif', weight: 300, lh: 1.3, scale: 1, script: false },
-  cormorant: { name: 'Cormorant', family: '"Cormorant Garamond", serif', weight: 500, lh: 1.308, scale: 1.1, script: false },
-  tenor: { name: 'Tenor', family: '"Tenor Sans", sans-serif', weight: 400, lh: 1.264, scale: 1, script: false },
-  hand: { name: 'Рукописний (тимчасово)', family: '"Marck Script", cursive', weight: 400, lh: 1.349, scale: 1.15, script: true },
-}
+export const FONT: Record<FontKey, { name: string; family: string; weight: number; lh: number; scale: number; script: boolean }> = Object.fromEntries(
+  (Object.keys(typography.legacyWeights) as FontKey[]).map((k) => [k, { name: 'Jost Light', family: `"${typography.family}", sans-serif`, weight: typography.legacyWeights[k], lh: typography.videoLh, scale: 1, script: false }]),
+) as never
+// Вага рядка — за роллю стилю (typography.videoRoles): заголовок Light, підпис Regular, мітка Medium
+export const styleWeight = (style: LineStyle, fallback: number) => typography.roles[(typography.videoRoles as Record<string, keyof typeof typography.roles>)[style]]?.weight ?? fallback
 
 // gold — номери слів (з 0), які золотом; у stories.py це *слово*; font — вибір Іри (немає — за стилем)
 export type VLine = { text: string; style: LineStyle; gold: number[]; maxW?: number; font?: FontKey }
@@ -39,7 +39,7 @@ export type VLine = { text: string; style: LineStyle; gold: number[]; maxW?: num
 export function lineLook(l: VLine) {
   const st = STYLES[l.style]
   const f = FONT[l.font ?? st.font]
-  return { f, size: Math.round(st.size * f.scale), track: f.script ? 0 : st.track, upper: !f.script && st.upper }
+  return { f: { ...f, weight: styleWeight(l.style, f.weight) }, size: Math.round(st.size * f.scale), track: f.script ? 0 : st.track, upper: !f.script && st.upper }
 }
 // Текст прив'язаний до кадрів (from..to), а не до секунд — Ірі простіше «на кадрі 2».
 // Субтитр голосу (сет 6) — sec: [від, до] у секундах (за мовою Іри); from/to там лише для старих версій апки
@@ -94,7 +94,7 @@ export type VideoDraft = {
 // Обкладинка: фон — чистий кадр на t с або фото з бази (media_id, сет 3), kicker — надпис зверху, title — «*золоте* слово»,
 // y — висота центру тексту (1080×1920). Малює сервер (server/video_layers.ts coverJpeg) — і прев'ю, і файл у чат
 export type CoverBg = { kind: 'frame'; t: number } | { kind: 'media'; media_id: string }
-// font / cap (сет 6): шрифт заголовка і рукописна перша літера — та сама пара, що на фото постів; без них — Cormorant
+// font / cap (сет 6): шрифт заголовка і рукописна перша літера — той самий Jost, що на фото постів
 export type CoverSpec = { bg: CoverBg; kicker: string; title: string; y: number; wm: VideoDraft['wm']; font?: 'cormorant' | 'tenor'; cap?: 'hand' | null }
 // Фото з бази для фону: here — цього місця (готель / країна), vertical — 9:16 без обрізки по боках
 export type CoverMedia = { media_id: string; url: string; here: boolean; vertical: boolean }

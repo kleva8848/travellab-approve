@@ -44,7 +44,7 @@ export type Plan = { texts: VText[]; wm: { kind: string; pos: string; color: str
 // Обкладинка (SQL 025, сет 2): фон — чистий кадр (t секунд clean.mp4), kicker — надпис зверху, title — «*золоте* слово», y — висота центру тексту.
 // bg.kind 'media' (сет 3) — фото з бази (таблиця media, bucket post-media) замість кадру відео
 export type CoverBg = { kind: 'frame'; t: number } | { kind: 'media'; media_id: string }
-// font / cap (сет 6): шрифт заголовка і рукописна перша літера — як на фото постів; без них — Cormorant, як було
+// font / cap (сет 6): шрифт заголовка і рукописна перша літера — як на фото постів (усе Jost)
 export type CoverSpec = { bg: CoverBg; kicker: string; title: string; y: number; wm: Plan['wm']; font?: 'cormorant' | 'tenor'; cap?: 'hand' | null }
 type CoverCand = { path: string; t: number; sharp?: number }
 
