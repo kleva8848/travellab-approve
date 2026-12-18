@@ -1960,7 +1960,7 @@
         1680
       ],
       "parameters": {
-        "jsCode": "const ctx = $('Code - Readiness Ctx').first().json;\nconst esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst h = $('Supabase - Get Hotel (Readiness)').all().map(i => i.json).find(x => x && x.hotel_id === ctx.hotel_id);\nif (!h || h.status !== 'needs_review') return [{ json: { act: 'none' } }];\nconst photos = $('Supabase - Get Photos (Readiness)').all().map(i => i.json).filter(x => x && x.media_id).length;\nconst cards = $('Supabase - Get Insights (Readiness)').all().map(i => i.json).filter(x => x && x.insight_id && x.status === 'confirmed').length;\nconst needPhotos = Math.max(0, 5 - photos);\nconst needCard = cards === 0;\nconst name = '<b>' + esc(h.name) + '</b>';\nif (!needPhotos && !needCard) return [{ json: { act: 'promote', hotel_id: h.hotel_id, chat_id: ctx.chat_id,\n  text: 'Готово ✅ ' + name + ' додано в роботу. Агент почне писати про нього з плану на наступний тиждень (неділя 19:00).' } }];\nconst lines = [];\nif (needPhotos) lines.push('📸 ще ' + needPhotos + ' фото (зараз ' + photos + ' із 5) — закинь у папку й натисни «✅ Фото готово»');\nif (needCard) lines.push('🏨 розкажи про готель голосом — кнопка нижче');\nreturn [{ json: { act: 'missing', need_card: needCard, hotel_id: h.hotel_id, chat_id: ctx.chat_id,\n  text: name + ' ще не в роботі. Щоб агент почав про нього писати, бракує:\\n\\n' + lines.join('\\n') } }];"
+        "jsCode": "const ctx = $('Code - Readiness Ctx').first().json;\nconst esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst h = $('Supabase - Get Hotel (Readiness)').all().map(i => i.json).find(x => x && x.hotel_id === ctx.hotel_id);\nif (!h || h.status !== 'needs_review') return [{ json: { act: 'none' } }];\nconst photos = $('Supabase - Get Photos (Readiness)').all().map(i => i.json).filter(x => x && x.media_id).length;\nconst cards = $('Supabase - Get Insights (Readiness)').all().map(i => i.json).filter(x => x && x.insight_id && x.status === 'confirmed').length;\nconst needPhotos = Math.max(0, 5 - photos);\nconst needCard = cards === 0;\nconst name = '<b>' + esc(h.name) + '</b>';\nif (!needPhotos && !needCard) return [{ json: { act: 'promote', hotel_id: h.hotel_id, chat_id: ctx.chat_id,\n  text: 'Готово ✅ ' + name + ' додано в роботу — агент тепер може про нього писати.' } }];\nconst lines = [];\nif (needPhotos) lines.push('📸 ще ' + needPhotos + ' фото (зараз ' + photos + ' із 5) — закинь у папку й натисни «✅ Фото готово»');\nif (needCard) lines.push('🏨 розкажи про готель голосом — кнопка нижче');\nreturn [{ json: { act: 'missing', need_card: needCard, hotel_id: h.hotel_id, chat_id: ctx.chat_id,\n  text: name + ' ще не в роботі. Щоб агент почав про нього писати, бракує:\\n\\n' + lines.join('\\n') } }];"
       }
     },
     {
@@ -2202,6 +2202,102 @@
         "telegramApi": {
           "id": "n0IdHhMlzZgnnc7K",
           "name": "TravelLab Ira Bot"
+        }
+      }
+    },
+    {
+      "id": "hvs-code-story",
+      "name": "Code - Story From Voice",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        6320,
+        1920
+      ],
+      "parameters": {
+        "jsCode": "const ins = $('Code - Build Insight Row').first().json;\nconst chk = $('Code - Readiness Check').first().json;\nconst h = $('Supabase - Get Hotel (Readiness)').all().map(i => i.json).find(x => x && x.hotel_id === ins.hotel_id);\nconst active = chk.act === 'promote' || (h && h.status === 'Active' && !h.paused_at);\nconst text = String(ins.raw_transcript || '').trim();\nif (!active || !ins.hotel_id || text.split(/\\s+/).length < 12) return [];\nreturn [{ json: { pillar: 'personal_experience', hotel_id: ins.hotel_id, destination: h && h.country ? String(h.country).slice(0, 120) : null,\n  transcript_raw: text, transcript_clean: text, status: 'new' } }];"
+      }
+    },
+    {
+      "id": "hvs-sb-insert-story",
+      "name": "Supabase - Insert Story (Hotel Voice)",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        6560,
+        1920
+      ],
+      "credentials": {
+        "supabaseApi": {
+          "id": "oj5JHcgmtpi0FPHx",
+          "name": "Travel Lab Test"
+        }
+      },
+      "parameters": {
+        "operation": "create",
+        "tableId": "story_queue",
+        "dataToSend": "autoMapInputData"
+      }
+    },
+    {
+      "id": "hvs-tg-story-choice",
+      "name": "Telegram - Send Story Choice",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        6800,
+        1920
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "n0IdHhMlzZgnnc7K",
+          "name": "TravelLab Ira Bot"
+        }
+      },
+      "parameters": {
+        "resource": "message",
+        "operation": "sendMessage",
+        "chatId": "={{ $('Code - Build Insight Row').first().json.chat_id }}",
+        "text": "={{ '✍️ Робимо пост з того, що ти розповіла' + ($('Supabase - Get Hotel (Readiness)').first().json.name ? ' про <b>' + String($('Supabase - Get Hotel (Readiness)').first().json.name).replace(/&/g, '&amp;').replace(/</g, '&lt;') + '</b>' : '') + '?\\n\\n🔥 Сьогодні або 📅 Завтра — напишу одразу і покладу в апку.\\n🗓 У план тижня — поставлю, коли складатиму план у неділю.' }}",
+        "replyMarkup": "inlineKeyboard",
+        "inlineKeyboard": {
+          "rows": [
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "🔥 Сьогодні",
+                    "additionalFields": {
+                      "callback_data": "={{ 'st_now_' + $json.id }}"
+                    }
+                  },
+                  {
+                    "text": "📅 Завтра",
+                    "additionalFields": {
+                      "callback_data": "={{ 'st_tmr_' + $json.id }}"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "🗓 У план тижня",
+                    "additionalFields": {
+                      "callback_data": "={{ 'st_week_' + $json.id }}"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "additionalFields": {
+          "parse_mode": "HTML",
+          "appendAttribution": false,
+          "disable_web_page_preview": true
         }
       }
     }
@@ -2845,6 +2941,13 @@
             "type": "main",
             "index": 0
           }
+        ],
+        [
+          {
+            "node": "Code - Story From Voice",
+            "type": "main",
+            "index": 0
+          }
         ]
       ]
     },
@@ -2860,6 +2963,39 @@
         [
           {
             "node": "Telegram - Send Missing",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Telegram - Send Hotel Ready": {
+      "main": [
+        [
+          {
+            "node": "Code - Story From Voice",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code - Story From Voice": {
+      "main": [
+        [
+          {
+            "node": "Supabase - Insert Story (Hotel Voice)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Supabase - Insert Story (Hotel Voice)": {
+      "main": [
+        [
+          {
+            "node": "Telegram - Send Story Choice",
             "type": "main",
             "index": 0
           }

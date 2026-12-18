@@ -85,7 +85,7 @@ const needPhotos = Math.max(0, ${MIN_PHOTOS} - photos);
 const needCard = cards === 0;
 const name = '<b>' + esc(h.name) + '</b>';
 if (!needPhotos && !needCard) return [{ json: { act: 'promote', hotel_id: h.hotel_id, chat_id: ctx.chat_id,
-  text: 'Готово ✅ ' + name + ' додано в роботу. Агент почне писати про нього з плану на наступний тиждень (неділя 19:00).' } }];
+  text: 'Готово ✅ ' + name + ' додано в роботу — агент тепер може про нього писати.' } }];
 const lines = [];
 if (needPhotos) lines.push('📸 ще ' + needPhotos + ' фото (зараз ' + photos + ' із ${MIN_PHOTOS}) — закинь у папку й натисни «✅ Фото готово»');
 if (needCard) lines.push('🏨 розкажи про готель голосом — кнопка нижче');
@@ -113,6 +113,39 @@ return [{ json: { act: 'missing', need_card: needCard, hotel_id: h.hotel_id, cha
   wf.connections['Supabase - Promote Hotel'] = L('Telegram - Send Hotel Ready')
   wf.connections['IF - Readiness Missing'] = { main: [[{ node: 'IF - Readiness Need Card', type: 'main', index: 0 }]] }
   wf.connections['IF - Readiness Need Card'] = { main: [[{ node: 'Telegram - Send Missing (Voice)', type: 'main', index: 0 }], [{ node: 'Telegram - Send Missing', type: 'main', index: 0 }]] }
+}
+
+// ───────────────────────── Пост одразу після голосу про готель (18.12) ─────────────────────────
+// Іра 18.12: розповіла про 4–5 готелів через «🏨 Розповісти про готель» і отримала «почне писати… неділя 19:00» — без вибору.
+// Тепер: якщо готель у роботі (щойно Active або вже був Active, не на паузі) — її розповідь іде в story_queue (як «Розповісти історію»)
+// і бот питає «Коли робимо пост?» тими самими кнопками st_now_/st_tmr_/st_week_<id>, що їх обробляє WF-055 (без нової логіки генерації).
+function addStoryChoice(wf) {
+  const base = byName(wf, 'Telegram - Send Hotel Ready').position
+  const at = (i) => [base[0] + 240 * (i + 1), base[1] + 240]
+  wf.nodes.push(
+    { id: 'hvs-code-story', name: 'Code - Story From Voice', type: 'n8n-nodes-base.code', typeVersion: 2, position: at(0), parameters: { jsCode: `const ins = $('Code - Build Insight Row').first().json;
+const chk = $('Code - Readiness Check').first().json;
+const h = $('Supabase - Get Hotel (Readiness)').all().map(i => i.json).find(x => x && x.hotel_id === ins.hotel_id);
+const active = chk.act === 'promote' || (h && h.status === 'Active' && !h.paused_at);
+const text = String(ins.raw_transcript || '').trim();
+if (!active || !ins.hotel_id || text.split(/\\s+/).length < 12) return [];
+return [{ json: { pillar: 'personal_experience', hotel_id: ins.hotel_id, destination: h && h.country ? String(h.country).slice(0, 120) : null,
+  transcript_raw: text, transcript_clean: text, status: 'new' } }];` } },
+    { id: 'hvs-sb-insert-story', name: 'Supabase - Insert Story (Hotel Voice)', type: 'n8n-nodes-base.supabase', typeVersion: 1, position: at(1), credentials: SB,
+      parameters: { operation: 'create', tableId: 'story_queue', dataToSend: 'autoMapInputData' } },
+    { id: 'hvs-tg-story-choice', name: 'Telegram - Send Story Choice', type: 'n8n-nodes-base.telegram', typeVersion: 1.2, position: at(2), credentials: { telegramApi: IRA_TG },
+      parameters: { resource: 'message', operation: 'sendMessage', chatId: "={{ $('Code - Build Insight Row').first().json.chat_id }}",
+        text: "={{ '✍️ Робимо пост з того, що ти розповіла' + ($('Supabase - Get Hotel (Readiness)').first().json.name ? ' про <b>' + String($('Supabase - Get Hotel (Readiness)').first().json.name).replace(/&/g, '&amp;').replace(/</g, '&lt;') + '</b>' : '') + '?\\n\\n🔥 Сьогодні або 📅 Завтра — напишу одразу і покладу в апку.\\n🗓 У план тижня — поставлю, коли складатиму план у неділю.' }}",
+        replyMarkup: 'inlineKeyboard',
+        inlineKeyboard: { rows: [{ row: { buttons: [btnCb('🔥 Сьогодні', "={{ 'st_now_' + $json.id }}"), btnCb('📅 Завтра', "={{ 'st_tmr_' + $json.id }}")] } },
+          { row: { buttons: [btnCb('🗓 У план тижня', "={{ 'st_week_' + $json.id }}")] } }] },
+        additionalFields: { parse_mode: 'HTML', appendAttribution: false, disable_web_page_preview: true } } },
+  )
+  const L = (n) => ({ main: [[{ node: n, type: 'main', index: 0 }]] })
+  wf.connections['Telegram - Send Hotel Ready'] = L('Code - Story From Voice')
+  wf.connections['IF - Readiness Missing'].main[1] = [{ node: 'Code - Story From Voice', type: 'main', index: 0 }]
+  wf.connections['Code - Story From Voice'] = L('Supabase - Insert Story (Hotel Voice)')
+  wf.connections['Supabase - Insert Story (Hotel Voice)'] = L('Telegram - Send Story Choice')
 }
 
 // ───────────────────────── Hotel Voice Intake (Ira bot) ─────────────────────────
@@ -152,6 +185,7 @@ function buildVoice() {
   keyboard(wf, 'Telegram - Send Card', [[HV_OK, HV_CANCEL]])
   keyboard(wf, 'Telegram - Send Structure Error', [[HV_DONE]])
   toIraBot(wf)
+  addStoryChoice(wf)
   return finish(wf, '[TravelLab] Hotel Voice Intake (Ira bot)')
 }
 
