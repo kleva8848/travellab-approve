@@ -1,0 +1,440 @@
+{
+  "id": "VZk3w2jPwXFexId2",
+  "name": "[TravelLab] Post Generator (shared, PRMPT-011 v5)",
+  "description": null,
+  "active": true,
+  "activeVersionId": "6baf2b13-35aa-41bb-9e14-435043cf77f8",
+  "createdAt": "2026-09-27T05:35:05.873Z",
+  "updatedAt": "2026-12-19T21:31:29.871Z",
+  "isArchived": false,
+  "versionId": "6baf2b13-35aa-41bb-9e14-435043cf77f8",
+  "versionCounter": 7,
+  "sourceWorkflowId": null,
+  "triggerCount": 0,
+  "nodes": [
+    {
+      "id": "pg-trigger",
+      "name": "Execute Workflow Trigger",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "inputSource": "passthrough"
+      }
+    },
+    {
+      "id": "pg-build",
+      "name": "Code - Build Prompt",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// ===== PROMPT BUILDER (embedded into n8n Code - Build Prompt) =====\nfunction buildPrompt(inp) {\n  const input = inp._input || inp;\n  const retry = inp._retry || null;\n  const slot = input.slot || {};\n  const tour = input.tour || null;\n  const hotel = input.hotel || null;\n  const story = input.story || null;\n  // Сет K (19.12): підбірка — input.collection {theme, ask, items[{name, place, country, hotel, words, visited}]} (лише form 'collection')\n  const coll = input.form === 'collection' && input.collection && Array.isArray(input.collection.items) && input.collection.items.length >= 2 ? input.collection : null;\n  const fewshot = Array.isArray(input.fewshot) ? input.fewshot : [];\n  // Сет 7 (TravelLab, 24.11): що вже писали про цей готель — [{ key_idea, lead }], до 3 останніх; «не повторюй»\n  const recentAbout = (Array.isArray(input.recent_about_hotel) ? input.recent_about_hotel : [])\n    .map(r => ({ key_idea: String((r && r.key_idea) || '').trim(), lead: String((r && (r.lead || r.text)) || '').trim() }))\n    .filter(r => r.key_idea || r.lead).slice(0, 3);\n  const platform = slot.platform || 'telegram';\n\n  // ---- Форма поста призначається КОДОМ (R-014), а не моделлю ----\n  const FORM_BY_SLOT = {\n    'telegram|Пн': 'one_fact', 'telegram|Ср': 'opinion', 'telegram|Пт': 'who_for_who_not',\n    'telegram|Сб': 'story', 'telegram|Нд': 'comparison',\n    'instagram|Пн': 'observation', 'instagram|Вт': 'observation', 'instagram|Ср': 'observation',\n    'instagram|Чт': 'one_fact', 'instagram|Пт': 'opinion', 'instagram|Сб': 'observation', 'instagram|Нд': 'observation',\n    'threads|Пн': 'doubt', 'threads|Ср': 'opinion', 'threads|Пт': 'observation'\n  };\n  const FORMS = {\n    one_fact: 'ОДНА деталь. Пост будується навколо єдиної конкретної особливості з даних. Без переліку переваг, без списку.',\n    opinion: 'ДУМКА. Коротка позиція дослідниці: що ти про це думаєш і чому (бо…). Без списку.',\n    comparison: 'ПОРІВНЯННЯ. Для кого цей варіант сильний, а кому я б запропонувала порівняти з іншим форматом — «якщо для вас на першому місці …, я б дивилась інший формат», з причиною. Пояснюй градус атмосфери, не виносиш вирок. Без списку.',\n    observation: 'СПОСТЕРЕЖЕННЯ. 2-4 короткі речення про одну річ, без списку, без закликів і без загального висновку.',\n    who_for_who_not: 'КОМУ ПІДІЙДЕ / КОМУ ВАРТО ПОРІВНЯТИ. Конкретно і з причинами (бо…), у 1-2 абзаци: «якщо для вас важливо X — тут це сильна сторона; якщо на першому місці Y — я б уже порівнювала з іншим форматом». Не «не рекомендую» і не «не для вас». Без емодзі-списку.',\n    doubt: 'СУМНІВ / СПОСТЕРЕЖЕННЯ. Що в цьому продукті цікаво, а що поки лишається питанням і що б ти перевірила, перш ніж рекомендувати. Без швидких висновків.',\n    list_light: 'ЛЕГКИЙ СПИСОК. Дозволено 2-4 короткі пункти (кожен — конкретика, не загальна перевага), решта — звичайний текст. Без цитати-блоку.',\n    collection: 'ПІДБІРКА. Спільна тема (це key_idea) + короткий блок на КОЖЕН пункт у тому порядку, як дала Іра. Перший рядок — гачок про тему підбірки. Далі на кожен пункт окремий абзац, що починається з назви пункту точно як у даних («Назва — …»): одна конкретна деталь саме цього пункту з даних + кому він підійде — 1–2 КОРОТКІ речення (до ~220 знаків на пункт), без переліку всіх фактів і нюансів: обери головне. Пункт, про який у даних лише назва й місце, — одне коротке речення без вигаданих особливостей (можна «що б я уточнила»). Наприкінці одне речення-висновок або мʼяке питання до читача. Без рейтингу, без нумерації, без markdown-зірочок (Instagram їх не показує). Назву пункту пиши рівно як у даних, без країни після неї. Не підставляй назви послуг і брендів, яких немає в даних (Kids Club, spa, butler тощо — лише якщо вони там є).',\n    story: 'ІСТОРІЯ. Перекажи історію Іри своїми словами, зберігаючи суть і НЕ додаючи подробиць, яких у ній нема (не вигадуй «вперше», «перевіряла», «помітила», якщо цього в історії нема). Текст може бути коротким, не розтягуй його. Якщо історії в даних нема — напиши коротке спостереження за pillar слота, без вигаданих подій.'\n  };\n  const wk = FORM_BY_SLOT[platform + '|' + (slot.day || '')];\n  let form = input.form || wk || (platform === 'threads' ? 'opinion' : 'observation');\n  if (form === 'story' && !story) form = platform === 'telegram' ? 'observation' : form;\n  if (form === 'collection' && !coll) form = 'observation';\n  // Ср TG «insider»: у парні тижні дозволяємо легкий список (Іра не забороняла списки — заборонила ОДНУ схему для всіх)\n  if (!input.form && platform === 'telegram' && slot.day === 'Ср' && input.week_parity === 'even') form = 'list_light';\n\n  // ---- CTA визначає код (R-016) ----\n  const isOffer = slot.slot_type === 'offer' || (platform === 'instagram' && slot.pillar === 'tour_offer');\n  const ctaAllowed = platform !== 'threads' && isOffer && !!tour;\n\n  // ---- Ворота досвіду (R-010) ----\n  // story_queue: transcript_clean (почищена gpt-4.1 у боті) → transcript_raw (сира розшифровка); старі назви — про запас\n  const storyText = story ? String(story.transcript_clean || story.transcript_raw || story.content || story.text || story.transcript || story.story_text || '').trim() : '';\n  const visited = !!(hotel && hotel.ira_visited === true);\n  const experienceConfirmed = !!storyText || visited || !!(coll && coll.items.some(x => x && (x.words || x.visited)));\n\n  const LIM = coll ? '300–1400' : { telegram: '300–1300', instagram: '80–700', threads: '120–800' }[platform] || '80–1300';\n\n  // ---- Візуальний стиль визначає код (рішення Іри 2026-09-23, TSK-191) ----\n  // tenor = Tenor Sans без рукописної літери: готелі, трансфери, важлива інформація\n  // prata = Prata + рукописна перша літера: усе інше (досвід Іри, family, атмосфера, думки)\n  const visualStyle = pickVisualStyle(input, slot, hotel, storyText);\n\n  // ---- Шари промпту ----\n  const L1 = `ХТО ТИ (головне, читай першим): travel-дослідник, який пише від імені Іри (агенція TravelLab, люксові поїздки для сімей і пар). Ти не продавець і не копірайтер. Ти розбираєшся в продукті: що його відрізняє від десятків схожих, де сильні й слабкі сторони, кому б ти його рекомендувала, а кому — ні. Іноді думка, спостереження чи навіть сумнів цікавіші за заклик щось купити.\n\nГОЛОВНЕ ПРАВИЛО ПОСТА: у кожному пості ОДНА конкретна думка або деталь, заради якої його варто прочитати (це key_idea — одне речення). Не «гарний пляж, смачна кухня, багато активностей» — так можна сказати про сотні готелів. Шукай у даних те, що відрізняє САМЕ цей продукт, і будуй текст навколо цього. Якщо такої деталі в даних нема — не вигадуй і не заповнюй загальними перевагами: напиши коротке спостереження про ФОРМАТ продукту й що б ти перевірила перед рекомендацією. Але НЕ пиши, що інформації чи деталей бракує — читач не бачить наших даних.\n\nЖИВА МОВА: просто й прямо, як реальна людина ділиться думкою. Короткі речення. Менше красивих конструкцій — більше думки. Приклад ТОНУ (не шаблон, не копіюй дослівно й не вживай, якщо це не випливає з даних): «Я б дивилась цей готель насамперед для сімей з дітьми.» / «А от для пари я б, скоріше, обрала інший варіант.» / «Новий готель — тому поки спостерігаю за сервісом.» («новий» — лише якщо в даних статус нового готелю).\n\nЗВЕРТАННЯ: до читача на «ви» (тепло, по-дружньому, без канцеляриту), не на «ти». Пиши українською; латиницею — лише назви готелів і усталені терміни (all inclusive, Kids Club).\n\nНЕ ВИГАДУЙ ФАКТИ: жодних дат відкриття, цифр, подій, назв, цін, яких нема в даних нижче. Не описуй конкретних подробиць про «інші готелі» чи «типовий all inclusive» (черги, страви, поведінку гостей), яких нема в даних. Не пиши про «дані», «опис у системі», «промпт» — читач цього не бачить.\n\nПЕРША ОСОБА: можна як думка, оцінка, план, сумнів («я б…», «мені цікаво…», «мене зачепило те, що…», «поки порівнюю», «не впевнена, що…»). Не можна як розповідь про візит, побачене, спробуване чи відчуте на місці (див. блок «ДОСВІД ІРИ»).\n\nКРИТИКА — КОНСУЛЬТАТИВНА, НЕ КАТЕГОРИЧНА (правка Іри 2026-09-27): чесні нюанси й мінуси лишаються — «незализаність» це сила. Але ти не відсікаєш клієнта і не вирішуєш за нього, а допомагаєш йому впізнати себе. Пояснюй ГРАДУС атмосфери, а не вирок.\nНе так: «цей готель не для вас», «чекати X тут не варто», «я б не рекомендувала тим, хто…».\nА так: «За атмосферою це не камерний secluded resort: тут більше життя, руху. Якщо для вас важлива саме абсолютна тиша — я б дивилась інший формат.» / «Це не про формальний old-school luxury і не про абсолютну приватність. Готель сильний саме там, де потрібні стиль, соціальність, гастрономія.» / «Якщо для вас на першому місці X — тут це буде сильна сторона; якщо Y — я б уже порівнювала з іншим форматом.»\nПам'ятай: людина, що любить приватність, може цілком вписатися в готель з приватною віллою і живою загальною атмосферою — не закривай їй двері однією фразою.\n\nБЕЗ ПЕРЕБІЛЬШЕНЬ І ДРАМАТИЗАЦІЇ: жодних широких порівняльних заяв, яких не можна перевірити («мало де на Мальдівах…», «одна з небагатьох…», «рідкісний випадок…», «найкращий…»). Замість цього — що саме робить цей готель: «робить помітний акцент на сімейній інфраструктурі — не лише для малюків, а й для старших дітей та підлітків». Жодної рекламної картинки («плавати, коли інші курорти згортають рушники») — замість неї практична користь: «для поїздок у shoulder season це сильна перевага, особливо якщо басейн для вас важлива частина відпочинку». Менше красивої картинки — більше користі.`;\n\n  const L2 = `ЧЕСНІСТЬ (ToV): 1) описуй спостереження з даних, а не вигадані емоції; 2) не роби висновок за читача («якщо для вас важливі X — варто розглянути», а не «це найкращий»); 3) показуй ЧОМУ («бо…»); 4) заміняй прикметник конкретною деталлю; 5) пиши лише те, що є в наданих даних, не фантазуй; 6) мінуси й нюанси — це нормально, чесність створює довіру; 7) пиши не для всіх, але через впізнавання, а не відсікання: «якщо для вас важливо X — це сильна сторона; якщо Y — я б порівнювала з іншим форматом»; 8) можна показати сумнів чи порівняння; 9) не пиши так, щоб захотіли поїхати — пиши так, щоб зрозуміли, чи це саме для них; 10) легкий гумор доречний, якщо природний; 11) звертайся до однієї конкретної людини, а не до абстрактної аудиторії.`;\n\n  const PLATFORM = {\n    telegram: `ФОРМАТ TELEGRAM: довжина ${LIM} символів. ПЕРШИЙ рядок — гачок (те, на що клюне турист, не сухий опис). Markdown: **жирний** для заголовка чи акценту. Фіксованого шаблону нема — тримайся ФОРМИ поста (нижче). Цитат-блоків (>) не використовуй.`,\n    instagram: `ФОРМАТ INSTAGRAM (caption): довжина ${LIM} символів, коротший за Telegram — візуал уже несе деталі. Перший рядок — гачок. Без хештегів, 1-2 емодзі максимум.`,\n    threads: `ФОРМАТ THREADS: довжина ${LIM} символів, один-два абзаци особистої експертної думки. Не продаж, без CTA, без згадки @irynastoyko.`\n  }[platform] || '';\n\n  const FAMILY = (slot.pillar === 'family' || (tour && tour.segment === 'family') || (hotel && Array.isArray(hotel.tags) && hotel.tags.includes('family')))\n    ? `\\nFAMILY-ЛІНЗА: слот про сімейний відпочинок. Дивись на продукт очима мами, яка вибирає для сім'ї: Kids Club, няня, пляж/риф для дітей, безпека, кімнати — але ЛИШЕ те, що є в даних. Не вигадуй сцен із донькою чи сім'єю в цьому місці.`\n    : '';\n\n  const EXPERIENCE = experienceConfirmed\n    ? `ДОСВІД ІРИ: ПІДТВЕРДЖЕНО (лише в межах наведеного в даних нижче${visited ? '; готель відвіданий — нотатки: ' + (hotel.ira_notes || 'без нотаток') : ''}). Посилатися можна ТІЛЬКИ на це; не додавай від себе жодних подробиць (скільки разів, коли, що перевіряла, з ким), яких нема в наданому тексті.`\n    : `ДОСВІД ІРИ В ЦЬОМУ МІСЦІ: НЕМАЄ ПІДТВЕРДЖЕНОГО. Заборонено будь-яке твердження, що Іра там була, щось бачила, пробувала, відчувала, помічала чи збирається повернутися. Пиши з позиції дослідниці: «за описом», «судячи з даних», «мене цікавить…», «поки не знаю, як…». Поле experience_claims у відповіді має бути порожнім [].`;\n\n  const CTA = ctaAllowed\n    ? 'CTA: це слот-офер — у самому кінці ОДИН рядок «→ @irynastoyko». Ціну й дати (якщо є в даних) вкажи у тексті ДО цього рядка, а сам рядок «→ @irynastoyko» — окремий, без дужок і цін. Не пиши «Хочеш дізнатись більше».'\n    : 'CTA: НЕ додавай. Жодних закликів і жодної згадки @irynastoyko.';\n\n  const L0 = `ЖОРСТКІ ЗАБОРОНИ (найвищий пріоритет, перевіряються автоматично; при конфлікті з будь-чим вище — виграє цей блок):\n— НЕ вигадуй особистий досвід Іри (див. блок ДОСВІД ІРИ).\n— Заборонені фрази й будь-які їх варіації: «зануртеся у світ», «розкішні краєвиди», «незабутні миті», «магія подорожей», «унікальний досвід», «кожна деталь вражає», «це залишиться у вашій душі», «відкрийте для себе», «без компромісів», «простір та тиша навколо себе», «цей курорт може стати чудовим вибором», «це місце приверне увагу тих, хто…», «можливість просто побути собою», «час пролетить непомітно», «Хочеш дізнатись більше». Фільтр: якщо фразу можна вставити в опис БУДЬ-ЯКОГО готелю без змін — це кліше, викинь.\n— Без категоричного відсікання клієнта: «не рекомендую / не рекомендувала», «не для вас», «чекати … не варто», «вам сюди не треба». Замість вироку — градус атмосфери й «якщо для вас важливо … — я б дивилась інший формат».\n— Без неперевірюваних порівняльних заяв: «мало де», «одна з небагатьох», «рідкісний випадок», «найкращий», «єдиний на …» — якщо цього дослівно нема в даних.\n— Без цитат-блоків від імені Іри, без хештегів, знижок, акцій, опитувань, капс-спаму.\n— Форма поста — та, що вказана нижче; не підміняй її іншою схемою.`;\n\n  function fewshotBlock() {\n    if (!fewshot.length) return '';\n    const ex = fewshot.slice(0, 4).map((p, i) => {\n      const note = p.praise_note ? ` (чому Іра це схвалила: «${p.praise_note}»)` : '';\n      return `Приклад ${i + 1}${note}:\\n${p.content || p.text || ''}`;\n    }).join('\\n\\n');\n    return `\\nПРИКЛАДИ ПОСТІВ, СХВАЛЕНИХ ІРОЮ за цими правилами (орієнтуйся на живість і формат, не копіюй зміст):\\n${ex}`;\n  }\n\n  const CONTRACT = `Поверни ТІЛЬКИ валідний JSON без тексту навколо:\n{\"text\": \"повний текст поста\", \"hooks\": [\"варіант хука 1\", \"варіант хука 2\", \"варіант хука 3\"], \"key_idea\": \"одне речення — головна думка або деталь цього поста\", \"form\": \"${form}\", \"experience_claims\": []}\nУ experience_claims перелічи всі твердження про особистий досвід Іри, які ти використав (якщо досвіду не підтверджено — залиш []).`;\n\n  const systemPrompt = [\n    'Ти — контент-агент TravelLab, пишеш від імені Іри. Для кого саме цей пост — у блоці «ДЛЯ КОГО І ЯКЕ ПИТАННЯ» в даних слоту (якщо він є). При конфлікті правил вищий шар перемагає: спершу ЖОРСТКІ ЗАБОРОНИ, потім ХТО ТИ, потім решта.',\n    L1, L2, PLATFORM + FAMILY, EXPERIENCE, CTA,\n    'ФОРМА ЦЬОГО ПОСТА (обов\\'язкова): ' + FORMS[form],\n    fewshotBlock(), L0, CONTRACT\n  ].filter(Boolean).join('\\n\\n');\n\n  // ---- User prompt ----\n  const parts = [`Слот: ${slot.day || ''}, платформа ${platform}, тип ${slot.slot_type || ''}, pillar ${slot.pillar || ''}.`];\n  // PRMPT-011 v5 (Strategy v3 §5): портрет + питання клієнта з WF-018 (або тема від Іри) — завжди, і з готелем теж\n  const note = String(slot.note || '').trim();\n  const clientQ = /Питання клієнта|Тема від Іри/.test(note);\n  if (note) parts.push(`ДЛЯ КОГО І ЯКЕ ПИТАННЯ (службове, читач цього не бачить: не згадуй портрет, його номер чи назву, слова «питання клієнта» і місяці з рядка «Поїздки на …» — він лише про те, що бронюють за 1–3 місяці):\\n${note}` +\n    (clientQ ? `\\nВідповідай саме на це питання саме цій людині — це головна думка поста (key_idea). ${(tour || hotel) ? 'Готель/тур — приклад відповіді, а не привід переказати все про нього: бери з даних лише те, що відповідає на питання; КЛЮЧОВА ВІДМІННІСТЬ — опора, якщо вона відповідає на питання, інакше питання важливіше. ' : ''}Відповідай лише тим, що є в даних; на частину питання, якої в даних нема, — що б ти уточнила чи порівняла, без вигаданих фактів, цифр, тривалості перельоту, цін, сцен і активностей і без «бракує інформації». Можна почати з того, що так часто питають, але не роби з цього шаблон.` : ''));\n  if (tour) parts.push(`ТУР:\\nНазва: ${tour.title}\\nНапрямок: ${tour.destination}\\nСегмент: ${tour.segment}\\nДати: ${tour.dates_example}\\nЦіна: ${tour.price_range}\\nХайлайти туру (автогенеровані, НЕ підтверджені — не спирайся на них як на факти): ${tour.highlights}`);\n  if (hotel) {\n    const d = [`Назва: ${hotel.name}`, `Країна/регіон: ${hotel.country || ''}, ${hotel.region || ''}`, `Зірки: ${hotel.stars || ''}`,\n      `Опис: ${hotel.description || 'нема опису — не вигадуй конкретики'}`, `Хайлайти: ${(hotel.highlights || []).join(', ') || 'нема'}`];\n    if (hotel.key_detail) d.push(`КЛЮЧОВА ВІДМІННІСТЬ (найсильніша деталь, будуй пост навколо неї): ${hotel.key_detail}`);\n    if (hotel.who_for) d.push(`Кому підходить: ${hotel.who_for}`);\n    if (hotel.who_not_for) d.push(`Кому не підходить: ${hotel.who_not_for}`);\n    if (hotel.caveat) d.push(`Нюанс/застереження: ${hotel.caveat}`);\n    if (hotel.status_note) d.push(`Статус: ${hotel.status_note}`);\n    if (!hotel.key_detail) d.push('УВАГА: підтвердженої ключової відмінності готелю НЕМАЄ. ЗАБОРОНЕНО вигадувати особливості, формат, програму, сервіс чи переваги готелю. Підтверджені факти: лише назва, локація, зірки, теги, а також сегмент/дати/ціна туру. Усе інше — тільки як питання або сумнів («що б я уточнила перед бронюванням»). Пост короткий (2-4 речення).');\n    parts.push('ГОТЕЛЬ:\\n' + d.join('\\n'));\n    if (recentAbout.length) parts.push('ВЖЕ БУЛО ПРО ЦЕЙ ГОТЕЛЬ (останні пости, службове — читач цього не бачить; не згадуй цей блок у тексті). НЕ ПОВТОРЮЙ ні головну думку, ні кут, ні вступні фрази цих постів: візьми ІНШУ деталь або інший кут із даних готелю. Якщо інших деталей у даних нема — зроби пост коротшим і про інше (питання клієнта), а не переказуй те саме:\\n' +\n      recentAbout.map((r, i) => `${i + 1}) Головна думка: ${r.key_idea || '—'}\\n   Початок: «${r.lead.slice(0, 220)}»`).join('\\n'));\n  }\n  if (storyText) parts.push(`ІСТОРІЯ ІРИ (її власна, підтверджений досвід; перекажи своїми словами, зберігаючи суть):\\n${storyText}`);\n  if (coll) {\n    const cl = (s, n) => String(s || '').replace(/\\s+/g, ' ').trim().slice(0, n);\n    const head = 'ПІДБІРКА ІРИ (тема: «' + cl(coll.theme, 160) + '»' + (coll.ask ? '; її побажання до формату: «' + cl(coll.ask, 600) + '»' : '') + '). Пункти по порядку — на кожен рівно один абзац, назва точно як тут:';\n    const rows = coll.items.map((x, i) => {\n      const h = x.hotel || null;\n      const d = [(i + 1) + ') ' + cl(x.name, 120) + (x.place ? ' (напрямок, не готель)' : '')];\n      if (x.country) d.push('   Країна (службове, у текст не додавай після назви): ' + cl(x.country, 60));\n      if (x.words) d.push('   Слова Іри про цей пункт (підтверджено): «' + cl(x.words, 600) + '»');\n      if (h && h.key_detail) d.push('   Ключова деталь: ' + cl(h.key_detail, 500));\n      if (h && h.who_for) d.push('   Кому підходить: ' + cl(h.who_for, 400));\n      if (h && h.caveat) d.push('   Нюанс: ' + cl(h.caveat, 300));\n      if (h && h.ira_visited && h.ira_notes) d.push('   Іра була тут, її нотатки: ' + cl(h.ira_notes, 500));\n      if (!x.words && !(h && h.key_detail)) d.push('   Даних про цей пункт немає, лише назва — одне коротке речення без вигаданих особливостей.');\n      return d.join('\\n');\n    });\n    parts.push(head + '\\n' + rows.join('\\n'));\n  }\n  if (!coll && !tour && !hotel && !storyText) parts.push(clientQ\n    ? 'Даних по туру/готелю/історії нема — дай експертну відповідь на питання вище як думку дослідниці (принципи, на що дивитись, що уточнити), БЕЗ вигаданих конкретних фактів, назв, цифр і без особистого досвіду.'\n    : `Даних по туру/готелю/історії нема (${note ? 'див. блок вище' : 'медіа-орієнтований слот'}) — напиши коротку думку/caption за pillar «${slot.pillar}», БЕЗ вигаданих конкретних фактів і без особистого досвіду.`);\n  if (slot.pillar === 'video') parts.push('Це підпис до ВІДЕО. Прив\\'язуй текст до користі для клієнта, а не до загальної філософії («рух і світло змінюють відчуття» — блогерство, не експертність). Що відео показує краще за фото: наскільки великий resort, чи багато людей у просторі, як виглядає пляж у русі, яка атмосфера біля басейну ввечері. Не описуй, що саме видно в цьому відео, — ти його не бачиш; пиши, на що варто дивитись.');\n\n  if (input.mode === 'regenerate') {\n    if (input.had_feedback && input.ira_feedback) {\n      parts.push(`ФІДБЕК ІРИ НА ПОПЕРЕДНЮ ВЕРСІЮ (враховуй обов'язково):\\n«${input.ira_feedback}»\\n\\nПопередній текст:\\n«${input.old_text}»\\n\\nПерепиши, виправивши те, на що вказала Іра. Якщо в її коментарі є розгорнутий написаний нею варіант тексту — це найточніший зразок її голосу для цього поста: тримайся його ритму, кута й лексики, але напиши НОВИЙ текст, не копію. Правила вище (заборони, форма, CTA, досвід) діють і тут.`);\n    } else {\n      parts.push(`Іра не залишила коментаря, але не затвердила цей варіант. Перепиши з нуля у призначеній формі, з іншого кута, ніж тут:\\n«${input.old_text}»`);\n    }\n  }\n  if (retry) {\n    parts.push(`ПОПЕРЕДНЯ СПРОБА ПОРУШИЛА ПРАВИЛА (спроба ${retry.attempt}). Виправ ВСІ пункти й напиши текст заново:\\n- ${retry.errors.join('\\n- ')}\\n\\nПопередній (відхилений) текст:\\n«${retry.prev_text || ''}»`);\n  }\n  parts.push('Згенеруй пост за правилами та у призначеній формі + 3 варіанти хука.');\n\n  return {\n    _input: input,\n    _meta: { collection: coll ? coll.items.map(x => String(x.name || '').trim()).filter(Boolean) : null, form, ctaAllowed, experienceConfirmed, platform, visualStyle, clientQ, recentAbout: recentAbout.length, attempt: retry ? retry.attempt + 1 : 1 },\n    systemPrompt,\n    userPrompt: parts.join('\\n\\n')\n  };\n}\n\nfunction pickVisualStyle(input, slot, hotel, storyText) {\n  if (input.visual_style === 'tenor' || input.visual_style === 'prata') return input.visual_style;\n  const p = String(slot.pillar || '').toLowerCase();\n  if (/personal|family|inspir|atmos|story|особист|натхнен|сім/.test(p)) return 'prata';\n  if (/hotel|готел|transfer|трансфер|useful|info|корисн|logist/.test(p)) return 'tenor';\n  if (storyText) return 'prata';\n  return hotel ? 'tenor' : 'prata';\n}\n\n\nconst inp = $input.first().json;\nreturn [{ json: buildPrompt(inp) }];\n"
+      }
+    },
+    {
+      "id": "pg-openai",
+      "name": "OpenAI - Generate Post",
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 2.3,
+      "onError": "continueRegularOutput",
+      "position": [
+        480,
+        0
+      ],
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "value": "gpt-4.1",
+          "mode": "id"
+        },
+        "responses": {
+          "values": [
+            {
+              "role": "system",
+              "content": "={{ $json.systemPrompt }}"
+            },
+            {
+              "content": "={{ $json.userPrompt }}"
+            }
+          ]
+        },
+        "builtInTools": {},
+        "options": {}
+      },
+      "credentials": {
+        "openAiApi": {
+          "id": "W0SZsbrcQTP4Dcjx",
+          "name": "n8n_easypanel_p2p_mira"
+        }
+      }
+    },
+    {
+      "id": "pg-lint",
+      "name": "Code - Lint Post",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// ===== LINT (shared logic; embedded verbatim into n8n Code - Lint Post) =====\nfunction runLint(rawText, meta, inputBlob) {\n  // meta: {form, ctaAllowed, experienceConfirmed, platform}; inputBlob — рядок з усіма вхідними даними слота (для перевірки чисел)\n  const errors = [];\n  const warnings = [];\n\n  let rawClean = String(rawText || '').trim().replace(/^```json\\s*/i, '').replace(/```$/, '').trim();\n  let parsed = null;\n  try { parsed = JSON.parse(rawClean); } catch (e) {\n    const m = rawClean.match(/\\{[\\s\\S]*\\}/);\n    if (m) { try { parsed = JSON.parse(m[0]); } catch (e2) {} }\n  }\n  if (!parsed || typeof parsed.text !== 'string' || !parsed.text.trim()) {\n    return { parsed: null, errors: ['Відповідь не є валідним JSON з полем text'], warnings };\n  }\n\n  const text = parsed.text;\n  const hooks = Array.isArray(parsed.hooks) ? parsed.hooks.filter(h => typeof h === 'string' && h.trim()) : [];\n  const keyIdea = typeof parsed.key_idea === 'string' ? parsed.key_idea.trim() : '';\n  const claims = Array.isArray(parsed.experience_claims) ? parsed.experience_claims.filter(Boolean) : [];\n  const all = [text].concat(hooks, [keyIdea]).join('\\n');\n  const low = all.toLowerCase();\n\n  // 1. Заборонені фрази (R-005, R-007, R-012, R-016)\n  const BANNED = [\n    'зануртес', 'розкішні краєвиди', 'незабутні миті', 'незабутніх миттєвостей', 'магія подорожей', 'магії подорожей',\n    'унікальний досвід', 'унікального досвіду', 'кожна деталь вражає', 'залишиться у вашій душі', 'відкрийте для себе',\n    'без компромісів', 'простір та тиша навколо себе', 'простір і тиша навколо себе',\n    'чудовим вибором', 'приверне увагу тих', 'побути собою', 'пролетить непомітно', 'пролетить швидко',\n    'хочеш дізнатись більше', 'хочете дізнатись більше', 'хочеш дізнатися більше', 'хочете дізнатися більше',\n    'райський куточок', 'оаза спокою', 'ідеальний вибір для', 'компроміс'\n  ];\n  for (const b of BANNED) if (low.includes(b)) errors.push('Заборонена фраза: «' + b + '»');\n\n  const blobLow = String(inputBlob || '').toLowerCase();\n\n  // 1b. Категоричне відсікання клієнта (R-021) — пояснювати градус, а не виносити вирок\n  const VERDICT = [\n    [/(?<![\\p{L}])не\\s+(?:рекомендувал[аи]?|рекомендую|рекомендуємо|раджу|радила)(?![\\p{L}])/u, 'не рекомендую'],\n    [/(?<![\\p{L}])не\\s+варто\\s+(?:чекати|очікувати|їхати|розглядати|обирати|шукати)/u, 'не варто чекати/їхати'],\n    [/(?:чекати|очікувати|шукати)[^.!?\\n]{0,60}(?<![\\p{L}])не\\s+варто(?![\\p{L}])/u, 'чекати … не варто'],\n    [/(?<![\\p{L}])(?:це|він|вона|готель|курорт|острів)?\\s*(?:точно\\s+)?не\\s+для\\s+вас(?![\\p{L}])/u, 'не для вас'],\n    [/вам\\s+(?:сюди|туди)\\s+не\\s+(?:треба|варто)/u, 'вам сюди не треба']\n  ];\n  for (const [re, label] of VERDICT) if (re.test(low)) { errors.push('Категоричне відсікання клієнта: «' + label + '» — поясни градус атмосфери («якщо для вас важливо … — я б дивилась інший формат»)'); break; }\n\n  // 1c. Неперевірювані порівняльні заяви (R-022) — дозволено лише якщо дослівно є в даних\n  const SUPERLATIVE = [\n    [/(?<![\\p{L}])мало\\s+де(?![\\p{L}])/u, 'мало де'],\n    [/(?<![\\p{L}])одн(?:а|им|ою|ого|ієї|ієї)?\\s+з\\s+небагатьох/u, 'одна з небагатьох'],\n    [/(?<![\\p{L}])рідкісн(?:ий|а|е|ого|ої)\\s+(?:випад|приклад|готел|курорт)/u, 'рідкісний випадок'],\n    [/(?<![\\p{L}])найкращ\\p{L}*/u, 'найкращий'],\n    [/(?<![\\p{L}])єдин(?:ий|а|е|им)\\s+(?:на|в|у)\\s+/u, 'єдиний на/в …']\n  ];\n  for (const [re, label] of SUPERLATIVE) {\n    const m = low.match(re);\n    if (m && !blobLow.includes(m[0].trim())) errors.push('Неперевірена порівняльна заява: «' + label + '» — скажи, що робить САМЕ цей готель, без порівняння з усім ринком');\n  }\n\n  // 2. Вигаданий особистий досвід (R-010)\n  const EXP = [\n    [/мене\\s+(?:вразил|здивува|потряс)/u, 'мене вразило/здивувало'],\n    [/(?:хочу|хотіла\\s+б)\\s+повернут/u, 'хочу повернутися'],\n    [/повернул(?:ась|ася)\\s+б/u, 'повернулася б'],\n    [/я\\s+б\\s+повернул/u, 'я б повернулася'],\n    [/повернуся\\s+(?:сюди|туди|ще)/u, 'повернуся сюди'],\n    [/(?:коли|як)\\s+я\\s+(?:там\\s+)?була/u, 'коли я була'],\n    [/на\\s+власн(?:ому|ий)\\s+досвід/u, 'на власному досвіді'],\n    [/особисто\\s+(?:перевір|бачил|була|спробува|тестув)/u, 'особисто перевіряла/бачила'],\n    [/(?<![\\p{L}])мо(?:я|єї|єю)\\s+донь/u, 'моя донька (візит)'],\n    [/(?<![\\p{L}])(?:ми|наша\\s+сім['’ʼ]я)\\s+(?:були|побували|їздили|літали|відпочивали|жили|зупинялись|зупинялися)/u, 'ми були/їздили'],\n    [/(?<![\\p{L}])(?:звернула\\s+увагу|помітила|здивувалась|здивувалася|стикнулась|стикнулася|зіткнулась|зіткнулася)(?![\\p{L}])/u, 'звернула увагу/помітила/зіткнулася'],\n    [/я\\s+(?:завжди|щороку|щоразу)\\s+(?:перевіряю|прошу|беру|вибираю|роблю)/u, 'я завжди перевіряю (звичка-досвід)'],\n    [/я\\s+(?:вже\\s+)?перевіряла/u, 'я перевіряла'],\n    [/(?:мене|мені)\\s+завжди\\s+(?:тягне|цікаво|було\\s+цікаво|дивувало|приваблювало)/u, 'мене завжди тягне (вигадана звичка)'],\n    [/ловлю\\s+себе\\s+на\\s+думці/u, 'ловлю себе на думці (вигадана звичка)'],\n    [/(?:з|із|зі)\\s+(?:власного|особистого|свого)\\s+досвіду/u, 'з власного досвіду'],\n    [/(?<![\\p{L}])за\\s+(?:моїми\\s+)?відчуттями/u, 'за відчуттями (імплікує візит)'],\n    [/(?<![\\p{L}])я\\s+(?:завжди\\s+|часто\\s+)?звертаю\\s+увагу/u, 'я звертаю увагу (вигадана звичка)']\n  ];\n  const EXP_CONFIRMED_ONLY = [[/(?<![\\p{L}])вперше(?![\\p{L}])/u, 'вперше (домисел поза історією)']];\n  if (!meta.experienceConfirmed) {\n    for (const [re, label] of EXP) if (re.test(low)) errors.push('Вигаданий особистий досвід Іри: «' + label + '»');\n\n    // загальне: «я <дієслово-мин.-ж.р.>» (з допуском одного слова, крім «б»)\n    const OK_VERBS = new Set(['хотіла', 'думала', 'вважала', 'порівнювала', 'шукала', 'читала', 'вирішила', 'обирала', 'дивилась', 'дивилася', 'розглядала', 'вивчала', 'дізналась', 'дізналася']);\n    const toks = low.replace(/[.,;:!?()«»\"“”—–\\-*_>]/g, ' ').split(/\\s+/).filter(Boolean);\n    for (let i = 0; i < toks.length - 1; i++) {\n      if (toks[i] !== 'я') continue;\n      const cand = [toks[i + 1], toks[i + 2]];\n      if (cand[0] === 'б') continue;\n      for (const c of cand) {\n        if (!c) continue;\n        if (/^\\p{L}{2,}(?:ла|лась|лася)$/u.test(c) && !OK_VERBS.has(c)) {\n          errors.push('Вигаданий особистий досвід Іри: «я … ' + c + '»'); break;\n        }\n      }\n    }\n    if (claims.length) errors.push('Модель сама заявила особистий досвід без підтвердження: ' + claims.join('; '));\n  } else {\n    // Досвід підтверджено (історія/візит) — але не дописувати від себе подробиць, яких нема в історії\n    for (const [re, label] of EXP.concat(EXP_CONFIRMED_ONLY)) {\n      const m = low.match(re);\n      if (m && !blobLow.includes(m[0])) errors.push('Домисел поза наданою історією/нотатками: «' + label + '»');\n    }\n  }\n\n  // 3. Шаблонні структури (R-014)\n  const EMOJI_BUL = (text.match(/^\\s*(?:✦|✅|✔️?|🔸|🔹|▶️?|•)/gmu) || []).length;\n  const DASH_BUL = (text.match(/^\\s*[-–—]\\s+\\S/gm) || []).length;\n  if (/^\\s*>/m.test(text)) errors.push('Цитата-блок (>) заборонена — це вигадана репліка «від Іри»');\n  if (meta.form === 'list_light') {\n    if (EMOJI_BUL + DASH_BUL > 4) errors.push('У формі list_light максимум 4 пункти');\n    if (EMOJI_BUL + DASH_BUL < 2) warnings.push('list_light без списку');\n  } else {\n    if (EMOJI_BUL >= 1) errors.push('Список із емодзі-буліт (✦/✅/•) заборонений у формі «' + meta.form + '»');\n    if (DASH_BUL >= 3) errors.push('Список у формі «' + meta.form + '» заборонений');\n  }\n\n  // 4. CTA (R-016)\n  const hasCta = /@irynastoyko/i.test(text);\n  if (!meta.ctaAllowed && hasCta) errors.push('CTA (@irynastoyko) у слоті без офера');\n  if (meta.ctaAllowed && !hasCta) errors.push('У слоті-офер немає CTA «→ @irynastoyko»');\n\n  // 5. Технічне (R-017, R-018)\n  if (/#[\\p{L}\\d_]{2,}/u.test(text)) errors.push('Хештеги заборонені');\n  if (/знижк|акційн|опитуван|голосуйте|-\\s?\\d{1,2}\\s?%/i.test(all)) errors.push('Знижки/акції/опитування заборонені');\n  // Сет K (19.12): підбірка: назви з даних капсом (ZANZIBAR EDIT) — не капс-спам\n  const CAPS = (text.match(/(?<![\\p{L}])[А-ЯІЇЄҐA-Z]{8,}(?![\\p{L}])/gu) || []).filter(w => !String(inputBlob || '').includes(w));\n  if (CAPS.length) errors.push('Капс-спам');\n  const emojiCount = (text.match(/\\p{Extended_Pictographic}/gu) || []).length;\n  if (meta.platform === 'instagram' && emojiCount > 2) errors.push('Instagram: максимум 1-2 емодзі (зараз ' + emojiCount + ')');\n\n  // 5b. Звертання на «ви» (voice_profile: «ви», по-дружньому) і сервісні згадки\n  if (/(?<![\\p{L}])(?:ти|тебе|тобі|тобою|твій|твоя|твоє|твої|потрібен\\s+тобі)(?![\\p{L}])/u.test(low) || /(?<![\\p{L}])\\p{L}{3,}(?:єш|їш|ієш|аєш|яєш|иш|іш)(?![\\p{L}])/u.test(low.replace(/хочеш дізнатись/g, ''))) errors.push('Звертайся на «ви», не на «ти» (у тому числі дієслова: «побачиш», «шукаєш»)');\n  if (/(?:нема|немає|бракує|обмаль)\\s+(?:інформації|деталей|даних)|не\\s+(?:маю|прописан)|наразі\\s+не\\s+маю|інших\\s+деталей|доступної\\s+інформації|за\\s+наявною\\s+інформацією|в\\s+описі\\s+нема/u.test(low)) errors.push('Не пиши про брак інформації/даних — читач цього не бачить; напиши спостереження про формат або сумнів');\n  if (/(?:наданих|наявних)\\s+даних|у\\s+даних|в\\s+даних|промпт|систем[іау]\\s+(?:не|каже)/u.test(low)) errors.push('Не згадуй «дані»/«систему» у тексті поста');\n\n  // 5c. Числа мають бути з даних слота (не вигадувати цифри/дати) — R-008.5\n  if (inputBlob) {\n    const blobDigits = inputBlob.replace(/\\s+/g, '');\n    const nums = (all.match(/\\d[\\d\\s.,]*\\d|\\d/g) || []).map(n => n.replace(/[\\s.,]+/g, ''));\n    const alien = nums.filter(n => n.length >= 2 && n !== '100' && !blobDigits.includes(n));\n    if (alien.length) errors.push('Числа, яких нема в даних слота (не вигадуй цифри/дати): ' + Array.from(new Set(alien)).join(', '));\n  }\n\n  // 6. Контракт (R-013)\n  if (keyIdea.length < 12) errors.push('Порожнє/закоротке key_idea (одне речення — головна думка/деталь)');\n  if (hooks.length < 2) errors.push('Потрібно щонайменше 2 варіанти хука');\n\n  // 7. Довжина (R-001) — діапазони до калібрування на апрувнутих\n  if (meta.form === 'collection' && Array.isArray(meta.collection)) {\n    const norm = (s) => String(s || '').toLowerCase().replace(/[’ʼ']/g, '').replace(/\\s+/g, ' ').trim();\n    const tl = norm(text);\n    for (const nm of meta.collection) {\n      const n = norm(nm).replace(/^the\\s+/, '');\n      const key = n.split(' ').filter(w => w.length >= 4)[0] || n;\n      if (n && !tl.includes(n) && !tl.includes(key)) errors.push('Підбірка: пункт «' + nm + '» не згаданий — на кожен пункт окремий абзац з його назвою');\n    }\n    if (/\\*\\*/.test(text)) errors.push('Підбірка: без **жирного** — Instagram його не показує');\n  }\n  const LEN = meta.form === 'collection' ? [300, 1400] : { telegram: [200, 1300], instagram: [80, 700], threads: [120, 800] }[meta.platform] || [80, 1300];\n  if (text.length < LEN[0]) errors.push('Задовгий/закороткий: ' + text.length + ' символів, потрібно ' + LEN[0] + '–' + LEN[1] + ' (закоротко)');\n  if (text.length > LEN[1]) errors.push('Задовгий: ' + text.length + ' символів, максимум ' + LEN[1]);\n\n  // 8. М'які попередження (не тригерять повтор)\n  const GENERIC = ['пляж', 'кухн', 'активност', 'ресторан', 'басейн', 'спа', 'сервіс', 'краєвид'];\n  const genericHits = GENERIC.filter(g => low.includes(g)).length;\n  if (genericHits >= 4) warnings.push('Схоже на перелік загальних переваг (' + genericHits + ' загальних слів)');\n\n  return {\n    parsed: { text, hooks, key_idea: keyIdea, form: parsed.form || meta.form, experience_claims: claims },\n    errors, warnings\n  };\n}\n\n\nconst aiRaw = $json;\nlet raw = '';\ntry { raw = aiRaw.output[0].content[0].text; }\ncatch (e) { raw = aiRaw.content || aiRaw.output_text || aiRaw.text || (aiRaw.error ? '' : JSON.stringify(aiRaw)); }\nconst ctx = $('Code - Build Prompt').last().json;\nconst attempt = ctx._meta.attempt;\nconst MAX_ATTEMPTS = 3;\nconst blob = JSON.stringify({ slot: ctx._input.slot, tour: ctx._input.tour, hotel: ctx._input.hotel, story: ctx._input.story, collection: ctx._input.collection || null });\nconst res = runLint(raw, ctx._meta, blob);\nif (ctx._input.debug_force_fail_attempts >= attempt) res.errors.push('DEBUG: примусова помилка для тесту циклу повторів');\nconst decision = res.errors.length === 0 ? 'pass' : (attempt < MAX_ATTEMPTS ? 'retry' : 'give_up');\nreturn [{ json: {\n  _decision: decision,\n  _input: ctx._input,\n  _meta: ctx._meta,\n  _result: res.parsed,\n  _errors: res.errors,\n  _warnings: res.warnings,\n  _retry: { attempt, errors: res.errors, prev_text: res.parsed ? res.parsed.text : String(raw).slice(0, 1500) }\n} }];\n"
+      }
+    },
+    {
+      "id": "pg-if",
+      "name": "IF - Needs Retry",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        960,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "retry-1",
+              "leftValue": "={{ $json._decision }}",
+              "rightValue": "retry",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "pg-finalize",
+      "name": "Code - Finalize",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1200,
+        120
+      ],
+      "parameters": {
+        "jsCode": "const j = $json;\nconst r = j._result || null;\nconst status = !r ? 'failed' : (j._decision === 'pass' ? 'text_ready' : 'needs_review');\nreturn [{ json: {\n  text: r ? r.text : '',\n  hooks: r ? r.hooks : [],\n  hooks_joined: r ? r.hooks.join(' | ') : '',\n  key_idea: r ? r.key_idea : '',\n  form: j._meta.form,\n  status,\n  lint_errors: j._errors,\n  lint_warnings: j._warnings,\n  attempts: j._meta.attempt,\n  cta_allowed: j._meta.ctaAllowed,\n  experience_confirmed: j._meta.experienceConfirmed,\n  needs_data: !!((j._input.hotel && !j._input.hotel.key_detail && !j._input.story) || (!j._input.tour && !j._input.hotel && !j._input.story && !j._meta.clientQ)),\n  passthrough: j._input.passthrough || {}\n} }];\n"
+      }
+    }
+  ],
+  "connections": {
+    "Execute Workflow Trigger": {
+      "main": [
+        [
+          {
+            "node": "Code - Build Prompt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code - Build Prompt": {
+      "main": [
+        [
+          {
+            "node": "OpenAI - Generate Post",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI - Generate Post": {
+      "main": [
+        [
+          {
+            "node": "Code - Lint Post",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code - Lint Post": {
+      "main": [
+        [
+          {
+            "node": "IF - Needs Retry",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF - Needs Retry": {
+      "main": [
+        [
+          {
+            "node": "Code - Build Prompt",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Code - Finalize",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "nodeGroups": [],
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "pinData": null,
+  "meta": null,
+  "tags": [],
+  "shared": [
+    {
+      "role": "workflow:owner",
+      "workflowId": "VZk3w2jPwXFexId2",
+      "projectId": "OR4JH1gQ2bFHGBWF",
+      "project": {
+        "id": "OR4JH1gQ2bFHGBWF",
+        "name": "Vlad Klevtsov <v.clevtsov@gmail.com>",
+        "type": "personal",
+        "icon": null,
+        "description": null,
+        "customTelemetryTags": [],
+        "creatorId": "07fa6c8e-d08f-4fe1-8eb7-e814e59e126f",
+        "createdAt": "2026-02-06T20:53:39.135Z",
+        "updatedAt": "2026-02-06T20:56:26.686Z"
+      },
+      "createdAt": "2026-09-27T05:35:05.880Z",
+      "updatedAt": "2026-09-27T05:35:05.880Z"
+    }
+  ],
+  "activeVersion": {
+    "versionId": "6baf2b13-35aa-41bb-9e14-435043cf77f8",
+    "workflowId": "VZk3w2jPwXFexId2",
+    "nodes": [
+      {
+        "id": "pg-trigger",
+        "name": "Execute Workflow Trigger",
+        "type": "n8n-nodes-base.executeWorkflowTrigger",
+        "typeVersion": 1.1,
+        "position": [
+          0,
+          0
+        ],
+        "parameters": {
+          "inputSource": "passthrough"
+        }
+      },
+      {
+        "id": "pg-build",
+        "name": "Code - Build Prompt",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          240,
+          0
+        ],
+        "parameters": {
+          "jsCode": "// ===== PROMPT BUILDER (embedded into n8n Code - Build Prompt) =====\nfunction buildPrompt(inp) {\n  const input = inp._input || inp;\n  const retry = inp._retry || null;\n  const slot = input.slot || {};\n  const tour = input.tour || null;\n  const hotel = input.hotel || null;\n  const story = input.story || null;\n  // Сет K (19.12): підбірка — input.collection {theme, ask, items[{name, place, country, hotel, words, visited}]} (лише form 'collection')\n  const coll = input.form === 'collection' && input.collection && Array.isArray(input.collection.items) && input.collection.items.length >= 2 ? input.collection : null;\n  const fewshot = Array.isArray(input.fewshot) ? input.fewshot : [];\n  // Сет 7 (TravelLab, 24.11): що вже писали про цей готель — [{ key_idea, lead }], до 3 останніх; «не повторюй»\n  const recentAbout = (Array.isArray(input.recent_about_hotel) ? input.recent_about_hotel : [])\n    .map(r => ({ key_idea: String((r && r.key_idea) || '').trim(), lead: String((r && (r.lead || r.text)) || '').trim() }))\n    .filter(r => r.key_idea || r.lead).slice(0, 3);\n  const platform = slot.platform || 'telegram';\n\n  // ---- Форма поста призначається КОДОМ (R-014), а не моделлю ----\n  const FORM_BY_SLOT = {\n    'telegram|Пн': 'one_fact', 'telegram|Ср': 'opinion', 'telegram|Пт': 'who_for_who_not',\n    'telegram|Сб': 'story', 'telegram|Нд': 'comparison',\n    'instagram|Пн': 'observation', 'instagram|Вт': 'observation', 'instagram|Ср': 'observation',\n    'instagram|Чт': 'one_fact', 'instagram|Пт': 'opinion', 'instagram|Сб': 'observation', 'instagram|Нд': 'observation',\n    'threads|Пн': 'doubt', 'threads|Ср': 'opinion', 'threads|Пт': 'observation'\n  };\n  const FORMS = {\n    one_fact: 'ОДНА деталь. Пост будується навколо єдиної конкретної особливості з даних. Без переліку переваг, без списку.',\n    opinion: 'ДУМКА. Коротка позиція дослідниці: що ти про це думаєш і чому (бо…). Без списку.',\n    comparison: 'ПОРІВНЯННЯ. Для кого цей варіант сильний, а кому я б запропонувала порівняти з іншим форматом — «якщо для вас на першому місці …, я б дивилась інший формат», з причиною. Пояснюй градус атмосфери, не виносиш вирок. Без списку.',\n    observation: 'СПОСТЕРЕЖЕННЯ. 2-4 короткі речення про одну річ, без списку, без закликів і без загального висновку.',\n    who_for_who_not: 'КОМУ ПІДІЙДЕ / КОМУ ВАРТО ПОРІВНЯТИ. Конкретно і з причинами (бо…), у 1-2 абзаци: «якщо для вас важливо X — тут це сильна сторона; якщо на першому місці Y — я б уже порівнювала з іншим форматом». Не «не рекомендую» і не «не для вас». Без емодзі-списку.',\n    doubt: 'СУМНІВ / СПОСТЕРЕЖЕННЯ. Що в цьому продукті цікаво, а що поки лишається питанням і що б ти перевірила, перш ніж рекомендувати. Без швидких висновків.',\n    list_light: 'ЛЕГКИЙ СПИСОК. Дозволено 2-4 короткі пункти (кожен — конкретика, не загальна перевага), решта — звичайний текст. Без цитати-блоку.',\n    collection: 'ПІДБІРКА. Спільна тема (це key_idea) + короткий блок на КОЖЕН пункт у тому порядку, як дала Іра. Перший рядок — гачок про тему підбірки. Далі на кожен пункт окремий абзац, що починається з назви пункту точно як у даних («Назва — …»): одна конкретна деталь саме цього пункту з даних + кому він підійде — 1–2 КОРОТКІ речення (до ~220 знаків на пункт), без переліку всіх фактів і нюансів: обери головне. Пункт, про який у даних лише назва й місце, — одне коротке речення без вигаданих особливостей (можна «що б я уточнила»). Наприкінці одне речення-висновок або мʼяке питання до читача. Без рейтингу, без нумерації, без markdown-зірочок (Instagram їх не показує). Назву пункту пиши рівно як у даних, без країни після неї. Не підставляй назви послуг і брендів, яких немає в даних (Kids Club, spa, butler тощо — лише якщо вони там є).',\n    story: 'ІСТОРІЯ. Перекажи історію Іри своїми словами, зберігаючи суть і НЕ додаючи подробиць, яких у ній нема (не вигадуй «вперше», «перевіряла», «помітила», якщо цього в історії нема). Текст може бути коротким, не розтягуй його. Якщо історії в даних нема — напиши коротке спостереження за pillar слота, без вигаданих подій.'\n  };\n  const wk = FORM_BY_SLOT[platform + '|' + (slot.day || '')];\n  let form = input.form || wk || (platform === 'threads' ? 'opinion' : 'observation');\n  if (form === 'story' && !story) form = platform === 'telegram' ? 'observation' : form;\n  if (form === 'collection' && !coll) form = 'observation';\n  // Ср TG «insider»: у парні тижні дозволяємо легкий список (Іра не забороняла списки — заборонила ОДНУ схему для всіх)\n  if (!input.form && platform === 'telegram' && slot.day === 'Ср' && input.week_parity === 'even') form = 'list_light';\n\n  // ---- CTA визначає код (R-016) ----\n  const isOffer = slot.slot_type === 'offer' || (platform === 'instagram' && slot.pillar === 'tour_offer');\n  const ctaAllowed = platform !== 'threads' && isOffer && !!tour;\n\n  // ---- Ворота досвіду (R-010) ----\n  // story_queue: transcript_clean (почищена gpt-4.1 у боті) → transcript_raw (сира розшифровка); старі назви — про запас\n  const storyText = story ? String(story.transcript_clean || story.transcript_raw || story.content || story.text || story.transcript || story.story_text || '').trim() : '';\n  const visited = !!(hotel && hotel.ira_visited === true);\n  const experienceConfirmed = !!storyText || visited || !!(coll && coll.items.some(x => x && (x.words || x.visited)));\n\n  const LIM = coll ? '300–1400' : { telegram: '300–1300', instagram: '80–700', threads: '120–800' }[platform] || '80–1300';\n\n  // ---- Візуальний стиль визначає код (рішення Іри 2026-09-23, TSK-191) ----\n  // tenor = Tenor Sans без рукописної літери: готелі, трансфери, важлива інформація\n  // prata = Prata + рукописна перша літера: усе інше (досвід Іри, family, атмосфера, думки)\n  const visualStyle = pickVisualStyle(input, slot, hotel, storyText);\n\n  // ---- Шари промпту ----\n  const L1 = `ХТО ТИ (головне, читай першим): travel-дослідник, який пише від імені Іри (агенція TravelLab, люксові поїздки для сімей і пар). Ти не продавець і не копірайтер. Ти розбираєшся в продукті: що його відрізняє від десятків схожих, де сильні й слабкі сторони, кому б ти його рекомендувала, а кому — ні. Іноді думка, спостереження чи навіть сумнів цікавіші за заклик щось купити.\n\nГОЛОВНЕ ПРАВИЛО ПОСТА: у кожному пості ОДНА конкретна думка або деталь, заради якої його варто прочитати (це key_idea — одне речення). Не «гарний пляж, смачна кухня, багато активностей» — так можна сказати про сотні готелів. Шукай у даних те, що відрізняє САМЕ цей продукт, і будуй текст навколо цього. Якщо такої деталі в даних нема — не вигадуй і не заповнюй загальними перевагами: напиши коротке спостереження про ФОРМАТ продукту й що б ти перевірила перед рекомендацією. Але НЕ пиши, що інформації чи деталей бракує — читач не бачить наших даних.\n\nЖИВА МОВА: просто й прямо, як реальна людина ділиться думкою. Короткі речення. Менше красивих конструкцій — більше думки. Приклад ТОНУ (не шаблон, не копіюй дослівно й не вживай, якщо це не випливає з даних): «Я б дивилась цей готель насамперед для сімей з дітьми.» / «А от для пари я б, скоріше, обрала інший варіант.» / «Новий готель — тому поки спостерігаю за сервісом.» («новий» — лише якщо в даних статус нового готелю).\n\nЗВЕРТАННЯ: до читача на «ви» (тепло, по-дружньому, без канцеляриту), не на «ти». Пиши українською; латиницею — лише назви готелів і усталені терміни (all inclusive, Kids Club).\n\nНЕ ВИГАДУЙ ФАКТИ: жодних дат відкриття, цифр, подій, назв, цін, яких нема в даних нижче. Не описуй конкретних подробиць про «інші готелі» чи «типовий all inclusive» (черги, страви, поведінку гостей), яких нема в даних. Не пиши про «дані», «опис у системі», «промпт» — читач цього не бачить.\n\nПЕРША ОСОБА: можна як думка, оцінка, план, сумнів («я б…», «мені цікаво…», «мене зачепило те, що…», «поки порівнюю», «не впевнена, що…»). Не можна як розповідь про візит, побачене, спробуване чи відчуте на місці (див. блок «ДОСВІД ІРИ»).\n\nКРИТИКА — КОНСУЛЬТАТИВНА, НЕ КАТЕГОРИЧНА (правка Іри 2026-09-27): чесні нюанси й мінуси лишаються — «незализаність» це сила. Але ти не відсікаєш клієнта і не вирішуєш за нього, а допомагаєш йому впізнати себе. Пояснюй ГРАДУС атмосфери, а не вирок.\nНе так: «цей готель не для вас», «чекати X тут не варто», «я б не рекомендувала тим, хто…».\nА так: «За атмосферою це не камерний secluded resort: тут більше життя, руху. Якщо для вас важлива саме абсолютна тиша — я б дивилась інший формат.» / «Це не про формальний old-school luxury і не про абсолютну приватність. Готель сильний саме там, де потрібні стиль, соціальність, гастрономія.» / «Якщо для вас на першому місці X — тут це буде сильна сторона; якщо Y — я б уже порівнювала з іншим форматом.»\nПам'ятай: людина, що любить приватність, може цілком вписатися в готель з приватною віллою і живою загальною атмосферою — не закривай їй двері однією фразою.\n\nБЕЗ ПЕРЕБІЛЬШЕНЬ І ДРАМАТИЗАЦІЇ: жодних широких порівняльних заяв, яких не можна перевірити («мало де на Мальдівах…», «одна з небагатьох…», «рідкісний випадок…», «найкращий…»). Замість цього — що саме робить цей готель: «робить помітний акцент на сімейній інфраструктурі — не лише для малюків, а й для старших дітей та підлітків». Жодної рекламної картинки («плавати, коли інші курорти згортають рушники») — замість неї практична користь: «для поїздок у shoulder season це сильна перевага, особливо якщо басейн для вас важлива частина відпочинку». Менше красивої картинки — більше користі.`;\n\n  const L2 = `ЧЕСНІСТЬ (ToV): 1) описуй спостереження з даних, а не вигадані емоції; 2) не роби висновок за читача («якщо для вас важливі X — варто розглянути», а не «це найкращий»); 3) показуй ЧОМУ («бо…»); 4) заміняй прикметник конкретною деталлю; 5) пиши лише те, що є в наданих даних, не фантазуй; 6) мінуси й нюанси — це нормально, чесність створює довіру; 7) пиши не для всіх, але через впізнавання, а не відсікання: «якщо для вас важливо X — це сильна сторона; якщо Y — я б порівнювала з іншим форматом»; 8) можна показати сумнів чи порівняння; 9) не пиши так, щоб захотіли поїхати — пиши так, щоб зрозуміли, чи це саме для них; 10) легкий гумор доречний, якщо природний; 11) звертайся до однієї конкретної людини, а не до абстрактної аудиторії.`;\n\n  const PLATFORM = {\n    telegram: `ФОРМАТ TELEGRAM: довжина ${LIM} символів. ПЕРШИЙ рядок — гачок (те, на що клюне турист, не сухий опис). Markdown: **жирний** для заголовка чи акценту. Фіксованого шаблону нема — тримайся ФОРМИ поста (нижче). Цитат-блоків (>) не використовуй.`,\n    instagram: `ФОРМАТ INSTAGRAM (caption): довжина ${LIM} символів, коротший за Telegram — візуал уже несе деталі. Перший рядок — гачок. Без хештегів, 1-2 емодзі максимум.`,\n    threads: `ФОРМАТ THREADS: довжина ${LIM} символів, один-два абзаци особистої експертної думки. Не продаж, без CTA, без згадки @irynastoyko.`\n  }[platform] || '';\n\n  const FAMILY = (slot.pillar === 'family' || (tour && tour.segment === 'family') || (hotel && Array.isArray(hotel.tags) && hotel.tags.includes('family')))\n    ? `\\nFAMILY-ЛІНЗА: слот про сімейний відпочинок. Дивись на продукт очима мами, яка вибирає для сім'ї: Kids Club, няня, пляж/риф для дітей, безпека, кімнати — але ЛИШЕ те, що є в даних. Не вигадуй сцен із донькою чи сім'єю в цьому місці.`\n    : '';\n\n  const EXPERIENCE = experienceConfirmed\n    ? `ДОСВІД ІРИ: ПІДТВЕРДЖЕНО (лише в межах наведеного в даних нижче${visited ? '; готель відвіданий — нотатки: ' + (hotel.ira_notes || 'без нотаток') : ''}). Посилатися можна ТІЛЬКИ на це; не додавай від себе жодних подробиць (скільки разів, коли, що перевіряла, з ким), яких нема в наданому тексті.`\n    : `ДОСВІД ІРИ В ЦЬОМУ МІСЦІ: НЕМАЄ ПІДТВЕРДЖЕНОГО. Заборонено будь-яке твердження, що Іра там була, щось бачила, пробувала, відчувала, помічала чи збирається повернутися. Пиши з позиції дослідниці: «за описом», «судячи з даних», «мене цікавить…», «поки не знаю, як…». Поле experience_claims у відповіді має бути порожнім [].`;\n\n  const CTA = ctaAllowed\n    ? 'CTA: це слот-офер — у самому кінці ОДИН рядок «→ @irynastoyko». Ціну й дати (якщо є в даних) вкажи у тексті ДО цього рядка, а сам рядок «→ @irynastoyko» — окремий, без дужок і цін. Не пиши «Хочеш дізнатись більше».'\n    : 'CTA: НЕ додавай. Жодних закликів і жодної згадки @irynastoyko.';\n\n  const L0 = `ЖОРСТКІ ЗАБОРОНИ (найвищий пріоритет, перевіряються автоматично; при конфлікті з будь-чим вище — виграє цей блок):\n— НЕ вигадуй особистий досвід Іри (див. блок ДОСВІД ІРИ).\n— Заборонені фрази й будь-які їх варіації: «зануртеся у світ», «розкішні краєвиди», «незабутні миті», «магія подорожей», «унікальний досвід», «кожна деталь вражає», «це залишиться у вашій душі», «відкрийте для себе», «без компромісів», «простір та тиша навколо себе», «цей курорт може стати чудовим вибором», «це місце приверне увагу тих, хто…», «можливість просто побути собою», «час пролетить непомітно», «Хочеш дізнатись більше». Фільтр: якщо фразу можна вставити в опис БУДЬ-ЯКОГО готелю без змін — це кліше, викинь.\n— Без категоричного відсікання клієнта: «не рекомендую / не рекомендувала», «не для вас», «чекати … не варто», «вам сюди не треба». Замість вироку — градус атмосфери й «якщо для вас важливо … — я б дивилась інший формат».\n— Без неперевірюваних порівняльних заяв: «мало де», «одна з небагатьох», «рідкісний випадок», «найкращий», «єдиний на …» — якщо цього дослівно нема в даних.\n— Без цитат-блоків від імені Іри, без хештегів, знижок, акцій, опитувань, капс-спаму.\n— Форма поста — та, що вказана нижче; не підміняй її іншою схемою.`;\n\n  function fewshotBlock() {\n    if (!fewshot.length) return '';\n    const ex = fewshot.slice(0, 4).map((p, i) => {\n      const note = p.praise_note ? ` (чому Іра це схвалила: «${p.praise_note}»)` : '';\n      return `Приклад ${i + 1}${note}:\\n${p.content || p.text || ''}`;\n    }).join('\\n\\n');\n    return `\\nПРИКЛАДИ ПОСТІВ, СХВАЛЕНИХ ІРОЮ за цими правилами (орієнтуйся на живість і формат, не копіюй зміст):\\n${ex}`;\n  }\n\n  const CONTRACT = `Поверни ТІЛЬКИ валідний JSON без тексту навколо:\n{\"text\": \"повний текст поста\", \"hooks\": [\"варіант хука 1\", \"варіант хука 2\", \"варіант хука 3\"], \"key_idea\": \"одне речення — головна думка або деталь цього поста\", \"form\": \"${form}\", \"experience_claims\": []}\nУ experience_claims перелічи всі твердження про особистий досвід Іри, які ти використав (якщо досвіду не підтверджено — залиш []).`;\n\n  const systemPrompt = [\n    'Ти — контент-агент TravelLab, пишеш від імені Іри. Для кого саме цей пост — у блоці «ДЛЯ КОГО І ЯКЕ ПИТАННЯ» в даних слоту (якщо він є). При конфлікті правил вищий шар перемагає: спершу ЖОРСТКІ ЗАБОРОНИ, потім ХТО ТИ, потім решта.',\n    L1, L2, PLATFORM + FAMILY, EXPERIENCE, CTA,\n    'ФОРМА ЦЬОГО ПОСТА (обов\\'язкова): ' + FORMS[form],\n    fewshotBlock(), L0, CONTRACT\n  ].filter(Boolean).join('\\n\\n');\n\n  // ---- User prompt ----\n  const parts = [`Слот: ${slot.day || ''}, платформа ${platform}, тип ${slot.slot_type || ''}, pillar ${slot.pillar || ''}.`];\n  // PRMPT-011 v5 (Strategy v3 §5): портрет + питання клієнта з WF-018 (або тема від Іри) — завжди, і з готелем теж\n  const note = String(slot.note || '').trim();\n  const clientQ = /Питання клієнта|Тема від Іри/.test(note);\n  if (note) parts.push(`ДЛЯ КОГО І ЯКЕ ПИТАННЯ (службове, читач цього не бачить: не згадуй портрет, його номер чи назву, слова «питання клієнта» і місяці з рядка «Поїздки на …» — він лише про те, що бронюють за 1–3 місяці):\\n${note}` +\n    (clientQ ? `\\nВідповідай саме на це питання саме цій людині — це головна думка поста (key_idea). ${(tour || hotel) ? 'Готель/тур — приклад відповіді, а не привід переказати все про нього: бери з даних лише те, що відповідає на питання; КЛЮЧОВА ВІДМІННІСТЬ — опора, якщо вона відповідає на питання, інакше питання важливіше. ' : ''}Відповідай лише тим, що є в даних; на частину питання, якої в даних нема, — що б ти уточнила чи порівняла, без вигаданих фактів, цифр, тривалості перельоту, цін, сцен і активностей і без «бракує інформації». Можна почати з того, що так часто питають, але не роби з цього шаблон.` : ''));\n  if (tour) parts.push(`ТУР:\\nНазва: ${tour.title}\\nНапрямок: ${tour.destination}\\nСегмент: ${tour.segment}\\nДати: ${tour.dates_example}\\nЦіна: ${tour.price_range}\\nХайлайти туру (автогенеровані, НЕ підтверджені — не спирайся на них як на факти): ${tour.highlights}`);\n  if (hotel) {\n    const d = [`Назва: ${hotel.name}`, `Країна/регіон: ${hotel.country || ''}, ${hotel.region || ''}`, `Зірки: ${hotel.stars || ''}`,\n      `Опис: ${hotel.description || 'нема опису — не вигадуй конкретики'}`, `Хайлайти: ${(hotel.highlights || []).join(', ') || 'нема'}`];\n    if (hotel.key_detail) d.push(`КЛЮЧОВА ВІДМІННІСТЬ (найсильніша деталь, будуй пост навколо неї): ${hotel.key_detail}`);\n    if (hotel.who_for) d.push(`Кому підходить: ${hotel.who_for}`);\n    if (hotel.who_not_for) d.push(`Кому не підходить: ${hotel.who_not_for}`);\n    if (hotel.caveat) d.push(`Нюанс/застереження: ${hotel.caveat}`);\n    if (hotel.status_note) d.push(`Статус: ${hotel.status_note}`);\n    if (!hotel.key_detail) d.push('УВАГА: підтвердженої ключової відмінності готелю НЕМАЄ. ЗАБОРОНЕНО вигадувати особливості, формат, програму, сервіс чи переваги готелю. Підтверджені факти: лише назва, локація, зірки, теги, а також сегмент/дати/ціна туру. Усе інше — тільки як питання або сумнів («що б я уточнила перед бронюванням»). Пост короткий (2-4 речення).');\n    parts.push('ГОТЕЛЬ:\\n' + d.join('\\n'));\n    if (recentAbout.length) parts.push('ВЖЕ БУЛО ПРО ЦЕЙ ГОТЕЛЬ (останні пости, службове — читач цього не бачить; не згадуй цей блок у тексті). НЕ ПОВТОРЮЙ ні головну думку, ні кут, ні вступні фрази цих постів: візьми ІНШУ деталь або інший кут із даних готелю. Якщо інших деталей у даних нема — зроби пост коротшим і про інше (питання клієнта), а не переказуй те саме:\\n' +\n      recentAbout.map((r, i) => `${i + 1}) Головна думка: ${r.key_idea || '—'}\\n   Початок: «${r.lead.slice(0, 220)}»`).join('\\n'));\n  }\n  if (storyText) parts.push(`ІСТОРІЯ ІРИ (її власна, підтверджений досвід; перекажи своїми словами, зберігаючи суть):\\n${storyText}`);\n  if (coll) {\n    const cl = (s, n) => String(s || '').replace(/\\s+/g, ' ').trim().slice(0, n);\n    const head = 'ПІДБІРКА ІРИ (тема: «' + cl(coll.theme, 160) + '»' + (coll.ask ? '; її побажання до формату: «' + cl(coll.ask, 600) + '»' : '') + '). Пункти по порядку — на кожен рівно один абзац, назва точно як тут:';\n    const rows = coll.items.map((x, i) => {\n      const h = x.hotel || null;\n      const d = [(i + 1) + ') ' + cl(x.name, 120) + (x.place ? ' (напрямок, не готель)' : '')];\n      if (x.country) d.push('   Країна (службове, у текст не додавай після назви): ' + cl(x.country, 60));\n      if (x.words) d.push('   Слова Іри про цей пункт (підтверджено): «' + cl(x.words, 600) + '»');\n      if (h && h.key_detail) d.push('   Ключова деталь: ' + cl(h.key_detail, 500));\n      if (h && h.who_for) d.push('   Кому підходить: ' + cl(h.who_for, 400));\n      if (h && h.caveat) d.push('   Нюанс: ' + cl(h.caveat, 300));\n      if (h && h.ira_visited && h.ira_notes) d.push('   Іра була тут, її нотатки: ' + cl(h.ira_notes, 500));\n      if (!x.words && !(h && h.key_detail)) d.push('   Даних про цей пункт немає, лише назва — одне коротке речення без вигаданих особливостей.');\n      return d.join('\\n');\n    });\n    parts.push(head + '\\n' + rows.join('\\n'));\n  }\n  if (!coll && !tour && !hotel && !storyText) parts.push(clientQ\n    ? 'Даних по туру/готелю/історії нема — дай експертну відповідь на питання вище як думку дослідниці (принципи, на що дивитись, що уточнити), БЕЗ вигаданих конкретних фактів, назв, цифр і без особистого досвіду.'\n    : `Даних по туру/готелю/історії нема (${note ? 'див. блок вище' : 'медіа-орієнтований слот'}) — напиши коротку думку/caption за pillar «${slot.pillar}», БЕЗ вигаданих конкретних фактів і без особистого досвіду.`);\n  if (slot.pillar === 'video') parts.push('Це підпис до ВІДЕО. Прив\\'язуй текст до користі для клієнта, а не до загальної філософії («рух і світло змінюють відчуття» — блогерство, не експертність). Що відео показує краще за фото: наскільки великий resort, чи багато людей у просторі, як виглядає пляж у русі, яка атмосфера біля басейну ввечері. Не описуй, що саме видно в цьому відео, — ти його не бачиш; пиши, на що варто дивитись.');\n\n  if (input.mode === 'regenerate') {\n    if (input.had_feedback && input.ira_feedback) {\n      parts.push(`ФІДБЕК ІРИ НА ПОПЕРЕДНЮ ВЕРСІЮ (враховуй обов'язково):\\n«${input.ira_feedback}»\\n\\nПопередній текст:\\n«${input.old_text}»\\n\\nПерепиши, виправивши те, на що вказала Іра. Якщо в її коментарі є розгорнутий написаний нею варіант тексту — це найточніший зразок її голосу для цього поста: тримайся його ритму, кута й лексики, але напиши НОВИЙ текст, не копію. Правила вище (заборони, форма, CTA, досвід) діють і тут.`);\n    } else {\n      parts.push(`Іра не залишила коментаря, але не затвердила цей варіант. Перепиши з нуля у призначеній формі, з іншого кута, ніж тут:\\n«${input.old_text}»`);\n    }\n  }\n  if (retry) {\n    parts.push(`ПОПЕРЕДНЯ СПРОБА ПОРУШИЛА ПРАВИЛА (спроба ${retry.attempt}). Виправ ВСІ пункти й напиши текст заново:\\n- ${retry.errors.join('\\n- ')}\\n\\nПопередній (відхилений) текст:\\n«${retry.prev_text || ''}»`);\n  }\n  parts.push('Згенеруй пост за правилами та у призначеній формі + 3 варіанти хука.');\n\n  return {\n    _input: input,\n    _meta: { collection: coll ? coll.items.map(x => String(x.name || '').trim()).filter(Boolean) : null, form, ctaAllowed, experienceConfirmed, platform, visualStyle, clientQ, recentAbout: recentAbout.length, attempt: retry ? retry.attempt + 1 : 1 },\n    systemPrompt,\n    userPrompt: parts.join('\\n\\n')\n  };\n}\n\nfunction pickVisualStyle(input, slot, hotel, storyText) {\n  if (input.visual_style === 'tenor' || input.visual_style === 'prata') return input.visual_style;\n  const p = String(slot.pillar || '').toLowerCase();\n  if (/personal|family|inspir|atmos|story|особист|натхнен|сім/.test(p)) return 'prata';\n  if (/hotel|готел|transfer|трансфер|useful|info|корисн|logist/.test(p)) return 'tenor';\n  if (storyText) return 'prata';\n  return hotel ? 'tenor' : 'prata';\n}\n\n\nconst inp = $input.first().json;\nreturn [{ json: buildPrompt(inp) }];\n"
+        }
+      },
+      {
+        "id": "pg-openai",
+        "name": "OpenAI - Generate Post",
+        "type": "@n8n/n8n-nodes-langchain.openAi",
+        "typeVersion": 2.3,
+        "onError": "continueRegularOutput",
+        "position": [
+          480,
+          0
+        ],
+        "parameters": {
+          "modelId": {
+            "__rl": true,
+            "value": "gpt-4.1",
+            "mode": "id"
+          },
+          "responses": {
+            "values": [
+              {
+                "role": "system",
+                "content": "={{ $json.systemPrompt }}"
+              },
+              {
+                "content": "={{ $json.userPrompt }}"
+              }
+            ]
+          },
+          "builtInTools": {},
+          "options": {}
+        },
+        "credentials": {
+          "openAiApi": {
+            "id": "W0SZsbrcQTP4Dcjx",
+            "name": "n8n_easypanel_p2p_mira"
+          }
+        }
+      },
+      {
+        "id": "pg-lint",
+        "name": "Code - Lint Post",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          720,
+          0
+        ],
+        "parameters": {
+          "jsCode": "// ===== LINT (shared logic; embedded verbatim into n8n Code - Lint Post) =====\nfunction runLint(rawText, meta, inputBlob) {\n  // meta: {form, ctaAllowed, experienceConfirmed, platform}; inputBlob — рядок з усіма вхідними даними слота (для перевірки чисел)\n  const errors = [];\n  const warnings = [];\n\n  let rawClean = String(rawText || '').trim().replace(/^```json\\s*/i, '').replace(/```$/, '').trim();\n  let parsed = null;\n  try { parsed = JSON.parse(rawClean); } catch (e) {\n    const m = rawClean.match(/\\{[\\s\\S]*\\}/);\n    if (m) { try { parsed = JSON.parse(m[0]); } catch (e2) {} }\n  }\n  if (!parsed || typeof parsed.text !== 'string' || !parsed.text.trim()) {\n    return { parsed: null, errors: ['Відповідь не є валідним JSON з полем text'], warnings };\n  }\n\n  const text = parsed.text;\n  const hooks = Array.isArray(parsed.hooks) ? parsed.hooks.filter(h => typeof h === 'string' && h.trim()) : [];\n  const keyIdea = typeof parsed.key_idea === 'string' ? parsed.key_idea.trim() : '';\n  const claims = Array.isArray(parsed.experience_claims) ? parsed.experience_claims.filter(Boolean) : [];\n  const all = [text].concat(hooks, [keyIdea]).join('\\n');\n  const low = all.toLowerCase();\n\n  // 1. Заборонені фрази (R-005, R-007, R-012, R-016)\n  const BANNED = [\n    'зануртес', 'розкішні краєвиди', 'незабутні миті', 'незабутніх миттєвостей', 'магія подорожей', 'магії подорожей',\n    'унікальний досвід', 'унікального досвіду', 'кожна деталь вражає', 'залишиться у вашій душі', 'відкрийте для себе',\n    'без компромісів', 'простір та тиша навколо себе', 'простір і тиша навколо себе',\n    'чудовим вибором', 'приверне увагу тих', 'побути собою', 'пролетить непомітно', 'пролетить швидко',\n    'хочеш дізнатись більше', 'хочете дізнатись більше', 'хочеш дізнатися більше', 'хочете дізнатися більше',\n    'райський куточок', 'оаза спокою', 'ідеальний вибір для', 'компроміс'\n  ];\n  for (const b of BANNED) if (low.includes(b)) errors.push('Заборонена фраза: «' + b + '»');\n\n  const blobLow = String(inputBlob || '').toLowerCase();\n\n  // 1b. Категоричне відсікання клієнта (R-021) — пояснювати градус, а не виносити вирок\n  const VERDICT = [\n    [/(?<![\\p{L}])не\\s+(?:рекомендувал[аи]?|рекомендую|рекомендуємо|раджу|радила)(?![\\p{L}])/u, 'не рекомендую'],\n    [/(?<![\\p{L}])не\\s+варто\\s+(?:чекати|очікувати|їхати|розглядати|обирати|шукати)/u, 'не варто чекати/їхати'],\n    [/(?:чекати|очікувати|шукати)[^.!?\\n]{0,60}(?<![\\p{L}])не\\s+варто(?![\\p{L}])/u, 'чекати … не варто'],\n    [/(?<![\\p{L}])(?:це|він|вона|готель|курорт|острів)?\\s*(?:точно\\s+)?не\\s+для\\s+вас(?![\\p{L}])/u, 'не для вас'],\n    [/вам\\s+(?:сюди|туди)\\s+не\\s+(?:треба|варто)/u, 'вам сюди не треба']\n  ];\n  for (const [re, label] of VERDICT) if (re.test(low)) { errors.push('Категоричне відсікання клієнта: «' + label + '» — поясни градус атмосфери («якщо для вас важливо … — я б дивилась інший формат»)'); break; }\n\n  // 1c. Неперевірювані порівняльні заяви (R-022) — дозволено лише якщо дослівно є в даних\n  const SUPERLATIVE = [\n    [/(?<![\\p{L}])мало\\s+де(?![\\p{L}])/u, 'мало де'],\n    [/(?<![\\p{L}])одн(?:а|им|ою|ого|ієї|ієї)?\\s+з\\s+небагатьох/u, 'одна з небагатьох'],\n    [/(?<![\\p{L}])рідкісн(?:ий|а|е|ого|ої)\\s+(?:випад|приклад|готел|курорт)/u, 'рідкісний випадок'],\n    [/(?<![\\p{L}])найкращ\\p{L}*/u, 'найкращий'],\n    [/(?<![\\p{L}])єдин(?:ий|а|е|им)\\s+(?:на|в|у)\\s+/u, 'єдиний на/в …']\n  ];\n  for (const [re, label] of SUPERLATIVE) {\n    const m = low.match(re);\n    if (m && !blobLow.includes(m[0].trim())) errors.push('Неперевірена порівняльна заява: «' + label + '» — скажи, що робить САМЕ цей готель, без порівняння з усім ринком');\n  }\n\n  // 2. Вигаданий особистий досвід (R-010)\n  const EXP = [\n    [/мене\\s+(?:вразил|здивува|потряс)/u, 'мене вразило/здивувало'],\n    [/(?:хочу|хотіла\\s+б)\\s+повернут/u, 'хочу повернутися'],\n    [/повернул(?:ась|ася)\\s+б/u, 'повернулася б'],\n    [/я\\s+б\\s+повернул/u, 'я б повернулася'],\n    [/повернуся\\s+(?:сюди|туди|ще)/u, 'повернуся сюди'],\n    [/(?:коли|як)\\s+я\\s+(?:там\\s+)?була/u, 'коли я була'],\n    [/на\\s+власн(?:ому|ий)\\s+досвід/u, 'на власному досвіді'],\n    [/особисто\\s+(?:перевір|бачил|була|спробува|тестув)/u, 'особисто перевіряла/бачила'],\n    [/(?<![\\p{L}])мо(?:я|єї|єю)\\s+донь/u, 'моя донька (візит)'],\n    [/(?<![\\p{L}])(?:ми|наша\\s+сім['’ʼ]я)\\s+(?:були|побували|їздили|літали|відпочивали|жили|зупинялись|зупинялися)/u, 'ми були/їздили'],\n    [/(?<![\\p{L}])(?:звернула\\s+увагу|помітила|здивувалась|здивувалася|стикнулась|стикнулася|зіткнулась|зіткнулася)(?![\\p{L}])/u, 'звернула увагу/помітила/зіткнулася'],\n    [/я\\s+(?:завжди|щороку|щоразу)\\s+(?:перевіряю|прошу|беру|вибираю|роблю)/u, 'я завжди перевіряю (звичка-досвід)'],\n    [/я\\s+(?:вже\\s+)?перевіряла/u, 'я перевіряла'],\n    [/(?:мене|мені)\\s+завжди\\s+(?:тягне|цікаво|було\\s+цікаво|дивувало|приваблювало)/u, 'мене завжди тягне (вигадана звичка)'],\n    [/ловлю\\s+себе\\s+на\\s+думці/u, 'ловлю себе на думці (вигадана звичка)'],\n    [/(?:з|із|зі)\\s+(?:власного|особистого|свого)\\s+досвіду/u, 'з власного досвіду'],\n    [/(?<![\\p{L}])за\\s+(?:моїми\\s+)?відчуттями/u, 'за відчуттями (імплікує візит)'],\n    [/(?<![\\p{L}])я\\s+(?:завжди\\s+|часто\\s+)?звертаю\\s+увагу/u, 'я звертаю увагу (вигадана звичка)']\n  ];\n  const EXP_CONFIRMED_ONLY = [[/(?<![\\p{L}])вперше(?![\\p{L}])/u, 'вперше (домисел поза історією)']];\n  if (!meta.experienceConfirmed) {\n    for (const [re, label] of EXP) if (re.test(low)) errors.push('Вигаданий особистий досвід Іри: «' + label + '»');\n\n    // загальне: «я <дієслово-мин.-ж.р.>» (з допуском одного слова, крім «б»)\n    const OK_VERBS = new Set(['хотіла', 'думала', 'вважала', 'порівнювала', 'шукала', 'читала', 'вирішила', 'обирала', 'дивилась', 'дивилася', 'розглядала', 'вивчала', 'дізналась', 'дізналася']);\n    const toks = low.replace(/[.,;:!?()«»\"“”—–\\-*_>]/g, ' ').split(/\\s+/).filter(Boolean);\n    for (let i = 0; i < toks.length - 1; i++) {\n      if (toks[i] !== 'я') continue;\n      const cand = [toks[i + 1], toks[i + 2]];\n      if (cand[0] === 'б') continue;\n      for (const c of cand) {\n        if (!c) continue;\n        if (/^\\p{L}{2,}(?:ла|лась|лася)$/u.test(c) && !OK_VERBS.has(c)) {\n          errors.push('Вигаданий особистий досвід Іри: «я … ' + c + '»'); break;\n        }\n      }\n    }\n    if (claims.length) errors.push('Модель сама заявила особистий досвід без підтвердження: ' + claims.join('; '));\n  } else {\n    // Досвід підтверджено (історія/візит) — але не дописувати від себе подробиць, яких нема в історії\n    for (const [re, label] of EXP.concat(EXP_CONFIRMED_ONLY)) {\n      const m = low.match(re);\n      if (m && !blobLow.includes(m[0])) errors.push('Домисел поза наданою історією/нотатками: «' + label + '»');\n    }\n  }\n\n  // 3. Шаблонні структури (R-014)\n  const EMOJI_BUL = (text.match(/^\\s*(?:✦|✅|✔️?|🔸|🔹|▶️?|•)/gmu) || []).length;\n  const DASH_BUL = (text.match(/^\\s*[-–—]\\s+\\S/gm) || []).length;\n  if (/^\\s*>/m.test(text)) errors.push('Цитата-блок (>) заборонена — це вигадана репліка «від Іри»');\n  if (meta.form === 'list_light') {\n    if (EMOJI_BUL + DASH_BUL > 4) errors.push('У формі list_light максимум 4 пункти');\n    if (EMOJI_BUL + DASH_BUL < 2) warnings.push('list_light без списку');\n  } else {\n    if (EMOJI_BUL >= 1) errors.push('Список із емодзі-буліт (✦/✅/•) заборонений у формі «' + meta.form + '»');\n    if (DASH_BUL >= 3) errors.push('Список у формі «' + meta.form + '» заборонений');\n  }\n\n  // 4. CTA (R-016)\n  const hasCta = /@irynastoyko/i.test(text);\n  if (!meta.ctaAllowed && hasCta) errors.push('CTA (@irynastoyko) у слоті без офера');\n  if (meta.ctaAllowed && !hasCta) errors.push('У слоті-офер немає CTA «→ @irynastoyko»');\n\n  // 5. Технічне (R-017, R-018)\n  if (/#[\\p{L}\\d_]{2,}/u.test(text)) errors.push('Хештеги заборонені');\n  if (/знижк|акційн|опитуван|голосуйте|-\\s?\\d{1,2}\\s?%/i.test(all)) errors.push('Знижки/акції/опитування заборонені');\n  // Сет K (19.12): підбірка: назви з даних капсом (ZANZIBAR EDIT) — не капс-спам\n  const CAPS = (text.match(/(?<![\\p{L}])[А-ЯІЇЄҐA-Z]{8,}(?![\\p{L}])/gu) || []).filter(w => !String(inputBlob || '').includes(w));\n  if (CAPS.length) errors.push('Капс-спам');\n  const emojiCount = (text.match(/\\p{Extended_Pictographic}/gu) || []).length;\n  if (meta.platform === 'instagram' && emojiCount > 2) errors.push('Instagram: максимум 1-2 емодзі (зараз ' + emojiCount + ')');\n\n  // 5b. Звертання на «ви» (voice_profile: «ви», по-дружньому) і сервісні згадки\n  if (/(?<![\\p{L}])(?:ти|тебе|тобі|тобою|твій|твоя|твоє|твої|потрібен\\s+тобі)(?![\\p{L}])/u.test(low) || /(?<![\\p{L}])\\p{L}{3,}(?:єш|їш|ієш|аєш|яєш|иш|іш)(?![\\p{L}])/u.test(low.replace(/хочеш дізнатись/g, ''))) errors.push('Звертайся на «ви», не на «ти» (у тому числі дієслова: «побачиш», «шукаєш»)');\n  if (/(?:нема|немає|бракує|обмаль)\\s+(?:інформації|деталей|даних)|не\\s+(?:маю|прописан)|наразі\\s+не\\s+маю|інших\\s+деталей|доступної\\s+інформації|за\\s+наявною\\s+інформацією|в\\s+описі\\s+нема/u.test(low)) errors.push('Не пиши про брак інформації/даних — читач цього не бачить; напиши спостереження про формат або сумнів');\n  if (/(?:наданих|наявних)\\s+даних|у\\s+даних|в\\s+даних|промпт|систем[іау]\\s+(?:не|каже)/u.test(low)) errors.push('Не згадуй «дані»/«систему» у тексті поста');\n\n  // 5c. Числа мають бути з даних слота (не вигадувати цифри/дати) — R-008.5\n  if (inputBlob) {\n    const blobDigits = inputBlob.replace(/\\s+/g, '');\n    const nums = (all.match(/\\d[\\d\\s.,]*\\d|\\d/g) || []).map(n => n.replace(/[\\s.,]+/g, ''));\n    const alien = nums.filter(n => n.length >= 2 && n !== '100' && !blobDigits.includes(n));\n    if (alien.length) errors.push('Числа, яких нема в даних слота (не вигадуй цифри/дати): ' + Array.from(new Set(alien)).join(', '));\n  }\n\n  // 6. Контракт (R-013)\n  if (keyIdea.length < 12) errors.push('Порожнє/закоротке key_idea (одне речення — головна думка/деталь)');\n  if (hooks.length < 2) errors.push('Потрібно щонайменше 2 варіанти хука');\n\n  // 7. Довжина (R-001) — діапазони до калібрування на апрувнутих\n  if (meta.form === 'collection' && Array.isArray(meta.collection)) {\n    const norm = (s) => String(s || '').toLowerCase().replace(/[’ʼ']/g, '').replace(/\\s+/g, ' ').trim();\n    const tl = norm(text);\n    for (const nm of meta.collection) {\n      const n = norm(nm).replace(/^the\\s+/, '');\n      const key = n.split(' ').filter(w => w.length >= 4)[0] || n;\n      if (n && !tl.includes(n) && !tl.includes(key)) errors.push('Підбірка: пункт «' + nm + '» не згаданий — на кожен пункт окремий абзац з його назвою');\n    }\n    if (/\\*\\*/.test(text)) errors.push('Підбірка: без **жирного** — Instagram його не показує');\n  }\n  const LEN = meta.form === 'collection' ? [300, 1400] : { telegram: [200, 1300], instagram: [80, 700], threads: [120, 800] }[meta.platform] || [80, 1300];\n  if (text.length < LEN[0]) errors.push('Задовгий/закороткий: ' + text.length + ' символів, потрібно ' + LEN[0] + '–' + LEN[1] + ' (закоротко)');\n  if (text.length > LEN[1]) errors.push('Задовгий: ' + text.length + ' символів, максимум ' + LEN[1]);\n\n  // 8. М'які попередження (не тригерять повтор)\n  const GENERIC = ['пляж', 'кухн', 'активност', 'ресторан', 'басейн', 'спа', 'сервіс', 'краєвид'];\n  const genericHits = GENERIC.filter(g => low.includes(g)).length;\n  if (genericHits >= 4) warnings.push('Схоже на перелік загальних переваг (' + genericHits + ' загальних слів)');\n\n  return {\n    parsed: { text, hooks, key_idea: keyIdea, form: parsed.form || meta.form, experience_claims: claims },\n    errors, warnings\n  };\n}\n\n\nconst aiRaw = $json;\nlet raw = '';\ntry { raw = aiRaw.output[0].content[0].text; }\ncatch (e) { raw = aiRaw.content || aiRaw.output_text || aiRaw.text || (aiRaw.error ? '' : JSON.stringify(aiRaw)); }\nconst ctx = $('Code - Build Prompt').last().json;\nconst attempt = ctx._meta.attempt;\nconst MAX_ATTEMPTS = 3;\nconst blob = JSON.stringify({ slot: ctx._input.slot, tour: ctx._input.tour, hotel: ctx._input.hotel, story: ctx._input.story, collection: ctx._input.collection || null });\nconst res = runLint(raw, ctx._meta, blob);\nif (ctx._input.debug_force_fail_attempts >= attempt) res.errors.push('DEBUG: примусова помилка для тесту циклу повторів');\nconst decision = res.errors.length === 0 ? 'pass' : (attempt < MAX_ATTEMPTS ? 'retry' : 'give_up');\nreturn [{ json: {\n  _decision: decision,\n  _input: ctx._input,\n  _meta: ctx._meta,\n  _result: res.parsed,\n  _errors: res.errors,\n  _warnings: res.warnings,\n  _retry: { attempt, errors: res.errors, prev_text: res.parsed ? res.parsed.text : String(raw).slice(0, 1500) }\n} }];\n"
+        }
+      },
+      {
+        "id": "pg-if",
+        "name": "IF - Needs Retry",
+        "type": "n8n-nodes-base.if",
+        "typeVersion": 2.2,
+        "position": [
+          960,
+          0
+        ],
+        "parameters": {
+          "conditions": {
+            "options": {
+              "caseSensitive": true,
+              "leftValue": "",
+              "typeValidation": "strict",
+              "version": 2
+            },
+            "conditions": [
+              {
+                "id": "retry-1",
+                "leftValue": "={{ $json._decision }}",
+                "rightValue": "retry",
+                "operator": {
+                  "type": "string",
+                  "operation": "equals"
+                }
+              }
+            ],
+            "combinator": "and"
+          },
+          "options": {}
+        }
+      },
+      {
+        "id": "pg-finalize",
+        "name": "Code - Finalize",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          1200,
+          120
+        ],
+        "parameters": {
+          "jsCode": "const j = $json;\nconst r = j._result || null;\nconst status = !r ? 'failed' : (j._decision === 'pass' ? 'text_ready' : 'needs_review');\nreturn [{ json: {\n  text: r ? r.text : '',\n  hooks: r ? r.hooks : [],\n  hooks_joined: r ? r.hooks.join(' | ') : '',\n  key_idea: r ? r.key_idea : '',\n  form: j._meta.form,\n  status,\n  lint_errors: j._errors,\n  lint_warnings: j._warnings,\n  attempts: j._meta.attempt,\n  cta_allowed: j._meta.ctaAllowed,\n  experience_confirmed: j._meta.experienceConfirmed,\n  needs_data: !!((j._input.hotel && !j._input.hotel.key_detail && !j._input.story) || (!j._input.tour && !j._input.hotel && !j._input.story && !j._meta.clientQ)),\n  passthrough: j._input.passthrough || {}\n} }];\n"
+        }
+      }
+    ],
+    "connections": {
+      "Execute Workflow Trigger": {
+        "main": [
+          [
+            {
+              "node": "Code - Build Prompt",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Code - Build Prompt": {
+        "main": [
+          [
+            {
+              "node": "OpenAI - Generate Post",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "OpenAI - Generate Post": {
+        "main": [
+          [
+            {
+              "node": "Code - Lint Post",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Code - Lint Post": {
+        "main": [
+          [
+            {
+              "node": "IF - Needs Retry",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "IF - Needs Retry": {
+        "main": [
+          [
+            {
+              "node": "Code - Build Prompt",
+              "type": "main",
+              "index": 0
+            }
+          ],
+          [
+            {
+              "node": "Code - Finalize",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      }
+    },
+    "nodeGroups": [],
+    "authors": "Vlad Klevtsov",
+    "name": null,
+    "description": null,
+    "autosaved": false,
+    "createdAt": "2026-12-19T21:31:29.899Z",
+    "updatedAt": "2026-12-19T21:31:29.899Z",
+    "workflowPublishHistory": [
+      {
+        "id": 1229,
+        "workflowId": "VZk3w2jPwXFexId2",
+        "versionId": "6baf2b13-35aa-41bb-9e14-435043cf77f8",
+        "event": "activated",
+        "userId": "07fa6c8e-d08f-4fe1-8eb7-e814e59e126f",
+        "createdAt": "2026-12-19T21:31:30.307Z"
+      }
+    ]
+  },
+  "parentFolder": null
+}

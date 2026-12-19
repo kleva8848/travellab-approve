@@ -5,7 +5,7 @@
 //   node n8n/patch_generator_collection.mjs test-create       → копія «[TEST] Post Generator · Сет K» з патчем (неактивна)
 //   node n8n/patch_generator_collection.mjs test-update <id>  → оновити копію з живого генератора + патч
 //   node n8n/patch_generator_collection.mjs prod              → бекап у n8n/src/ + патч живого генератора
-import { readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -104,12 +104,39 @@ function patchLint(code) {
   return code
 }
 
+// Сет K, крок 2: «перепиши заново» підбірки з WF-046 — генератор отримує лише old_text (даних підбірки нема).
+// Назви пунктів беремо з попереднього тексту (абзаци «Назва — …»), форма лишається collection, лінт перевіряє, що жоден не зник.
+const MARK2 = 'Сет K regen'
+function patchRegen(code) {
+  if (code.includes(MARK2)) return code
+  code = sub(code, "  const coll = input.form === 'collection' && input.collection",
+    "  // " + MARK2 + ": переписати підбірку без input.collection (WF-046) — пункти з попереднього тексту\n" +
+    "  const collRegen = input.form !== 'collection' && input.mode === 'regenerate' && slot.pillar === 'collection' && String(input.old_text || '').trim()\n" +
+    "    ? String(input.old_text).split(/\\n\\s*\\n/).slice(1).map(p => (p.trim().match(/^([^—\\n]{2,60}?)\\s+—\\s/) || [])[1]).filter(Boolean).slice(0, 9) : [];\n" +
+    "  const coll = input.form === 'collection' && input.collection",
+    'collRegen')
+  code = sub(code, "  if (form === 'collection' && !coll) form = 'observation';\n",
+    "  if (form === 'collection' && !coll) form = 'observation';\n  if (!coll && collRegen.length >= 2) form = 'collection';\n", 'regen form')
+  code = sub(code, "  const LIM = coll ? '300–1400' :", "  const LIM = (coll || collRegen.length >= 2) ? '300–1400' :", 'regen LIM')
+  code = sub(code, "  if (!coll && !tour && !hotel && !storyText) parts.push(clientQ",
+    "  if (!coll && collRegen.length >= 2) parts.push('ЦЕ ПІДБІРКА — переписуєш попередній текст (нижче). Збережи ВСІ пункти в тому ж порядку, по абзацу на кожен, назва на початку рівно так: ' + collRegen.join(', ') + '. Факти бери лише з попереднього тексту, нових не додавай.');\n" +
+    "  if (!coll && !(collRegen.length >= 2) && !tour && !hotel && !storyText) parts.push(clientQ", 'regen block')
+  code = sub(code, "    _meta: { collection: coll ? coll.items.map(x => String(x.name || '').trim()).filter(Boolean) : null,",
+    "    _meta: { collection: coll ? coll.items.map(x => String(x.name || '').trim()).filter(Boolean) : (collRegen.length >= 2 ? collRegen : null),", 'regen meta')
+  return code
+}
+function patchRegenLint(code) {
+  if (code.includes(MARK2)) return code
+  return sub(code, "story: ctx._input.story, collection: ctx._input.collection || null });",
+    "story: ctx._input.story, collection: ctx._input.collection || null,\n  // " + MARK2 + ": числа й слова з попереднього тексту підбірки — теж дані\n  regen_from: (ctx._meta.collection && !ctx._input.collection) ? ctx._input.old_text || null : null });", 'regen blob')
+}
+
 const mode = process.argv[2] || 'dry'
 const live = await call('GET', `/workflows/${GEN_ID}`)
 const patched = JSON.parse(JSON.stringify(live))
 for (const n of patched.nodes) {
-  if (n.name === 'Code - Build Prompt') n.parameters.jsCode = patchBuild(n.parameters.jsCode)
-  if (n.name === 'Code - Lint Post') n.parameters.jsCode = patchLint(n.parameters.jsCode)
+  if (n.name === 'Code - Build Prompt') n.parameters.jsCode = patchRegen(patchBuild(n.parameters.jsCode))
+  if (n.name === 'Code - Lint Post') n.parameters.jsCode = patchRegenLint(patchLint(n.parameters.jsCode))
 }
 const changed = patched.nodes.filter((n, i) => JSON.stringify(n) !== JSON.stringify(live.nodes[i])).map((n) => n.name)
 console.log('змінено ноди:', changed.join(', ') || '—')
@@ -140,7 +167,9 @@ if (mode === 'dry' || mode === 'local') {
   console.log('тестова копія', r.id, r.name)
 } else if (mode === 'prod') {
   if (!changed.length) { console.log('уже з патчем — нічого не роблю'); process.exit(0) }
-  writeFileSync(join(here, 'src', 'generator_live_before_setk_2026-12-19.json'), JSON.stringify(live, null, 2))
+  // перший бекап (до сету K) не перезаписуємо; наступні прогони — з міткою часу
+  const bk = join(here, 'src', 'generator_live_before_setk_2026-12-19.json')
+  writeFileSync(existsSync(bk) ? bk.replace('.json', '_' + Date.now() + '.json') : bk, JSON.stringify(live, null, 2))
   // лише дві ноди: решта (Finalize, OpenAI, IF) — рівно як у живому
   const r = await call('PUT', `/workflows/${GEN_ID}`, body(patched, live.name))
   console.log('прод оновлено', r.id, r.name, 'active=' + r.active)
