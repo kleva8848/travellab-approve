@@ -39,6 +39,13 @@
 // Голос про готель: /voice (кнопка hotel_voice) → «Hotel Voice Intake (Ira bot)» (копія WF-044, сесії intake_sessions).
 // Поки сесія відкрита (не closed, ≤ 24 год), звичайні голосові й текст без reply йдуть туди; кнопки hv_done / hv_ok / hv_cancel = «все» / «ок» / /cancel.
 // Старі текстові команди (/upload X, «готово, X», /island X, «острів готово, X», /hotels) теж працюють.
+//
+// Сет L «голосовий роутер» (19.12, SQL 030, дизайн Voice_Router_Set_L_Design_2026-12-19): голосове до ~10 хв або вставлене ТЗ →
+// той самий gpt-4.1 ділить на пости (одна думка = один рядок story_queue, спільний batch_id, максимум 5): kind story | hotel | collection,
+// when_said now | tmr | week | date з її слів. Сказала час → бот сам запускає гілку «Сьогодні/Завтра» для кожного поста (виклик цього ж
+// WF синтетичним callback st_now_/st_tmr_<id> + tl_at {date, time} + tl_quiet, по черзі). Не сказала → кнопки під кожним постом.
+// Підбірку лише записуємо (collection jsonb), пост-підбірку робить C2b/K; WF-018 її не бере. Пости з історій — Instagram (feed, 1 фото).
+// Тестова копія: node n8n/build_voice_answers.mjs test-create → test-update <id> (свій вебхук, у файли не пише).
 import { readFileSync, writeFileSync } from 'node:fs'
 import { STORY_HINT_JS, STORY_MARK_RE } from './story_prompt.mjs'
 import { RULES_JS } from './ira_rules.mjs'
@@ -63,6 +70,10 @@ const CFG = {
   hotelVoiceId: process.env.TL_HOTEL_VOICE_ID || 'ELqmuNDOcpIX6N5m',
   // Travel lab/Destinations на Drive Іри — папки островів (/island)
   destinationsId: '1R4jAWrdB-xMzB5Mf7BdCgGfX1J5ogpOV',
+  // Сет L: роутер викликає цей самий WF (пост для кожної думки з часом); у тестовій копії — id копії
+  selfId: process.env.TL_VOICE_CORE_ID || 'rq6TbVhPdhaaHx4k',
+  hookPath: process.env.TL_TEST_HOOK || 'travellab-bot-update-test',
+  hookId: process.env.TL_TEST_HOOK_ID || '6b2f0d8e-91a4-4c7b-a3e5-tl-bot-update-test',
 }
 const sb = { supabaseApi: CFG.supabase }
 const tgc = { credentials: { telegramApi: CFG.telegram } }
@@ -117,6 +128,8 @@ const vp = cq ? String(cq.data || '').match(/^vpub_([0-9a-f-]{36})$/i) : null;
 const pp = cq ? String(cq.data || '').match(/^pp(pub|tmr|skip)_([0-9a-f-]{36})$/i) : null;
 // «🔥 Сьогодні / 📅 Завтра / 🗓 У план тижня» під записаною історією
 const sw = cq ? String(cq.data || '').match(/^st_(now|tmr|week)_([0-9a-f-]{36})$/i) : null;
+// Сет L: роутер голосового викликає цей WF сам — callback без id + готові дата/час поста і без «✍️ Пишу…» (підсумок уже надіслано)
+const at = b.tl_at && /^\\d{4}-\\d{2}-\\d{2}$/.test(String(b.tl_at.date || '')) && /^\\d{2}:\\d{2}$/.test(String(b.tl_at.time || '')) ? { date: b.tl_at.date, time: b.tl_at.time } : null;
 const m = cq ? { chat: cq.message && cq.message.chat, from: cq.from, text: CB[cq.data] || '/help' } : (b.message || {});
 const text = String(m.text || m.caption || '').trim();
 const file = (m.voice && m.voice.file_id) || (m.audio && m.audio.file_id) || (m.video_note && m.video_note.file_id) || null;
@@ -188,7 +201,7 @@ else if (how === 'story' && (file || text)) route = 'story';
 else if (file || (text && how === 'reply')) route = 'answer';
 else if (text) route = 'help';
 return [{ json: { route, plan_id: planId, video_id: videoId, story_id: sw ? sw[2].toLowerCase() : null, when: sw ? sw[1].toLowerCase() : null, audio, how, chat_id: m.chat ? String(m.chat.id) : '', from_id: m.from ? String(m.from.id) : '', text: file ? '' : text, file_id: file, callback_id: cq ? cq.id : null, pp_action: pp ? pp[1].toLowerCase() : null,
-  media_text: mediaText, nh_name: nhName, hv_branch: hvBranch, hv_text: hvText, hotel_id: phr ? phr[1].toUpperCase() : null, explicit_help: helpCmd || cbData === 'help' } }];`
+  media_text: mediaText, nh_name: nhName, hv_branch: hvBranch, hv_text: hvText, hotel_id: phr ? phr[1].toUpperCase() : null, explicit_help: helpCmd || cbData === 'help', at, quiet: !!b.tl_quiet } }];`
 
 const resolve = `// Хто пише (лише Іра / Влад), до якого поста, які відкриті питання
 const n = $('Code - Normalize').first().json;
@@ -220,28 +233,34 @@ if (n.route === 'video_ask' || n.route === 'video_ready') return [{ json: out }]
 if (n.route === 'story_ask') return [{ json: { ...out, ...storyHint() } }];
 if (n.route === 'story') return [{ json: out }];
 if (n.route === 'story_when') {
-  // Дата й час нового TG-слота: завтра — час TG за замовчуванням (settings.slot_times перекриває, як server/schedule.ts);
-  // сьогодні — не раніше ніж за годину від зараз (кругла година), не пізніше 23:00. Іра змінить у календарі апки
+  // Сет L (19.12): пост з історії — Instagram-пост (feed, 1 фото готелю), бо апка з 08.12 показує лише Instagram.
+  // Дата й час: завтра — час IG за замовчуванням (settings.slot_times перекриває, як server/schedule.ts); сьогодні — не раніше
+  // ніж за годину від зараз (кругла година), не пізніше 23:00. Роутер голосового передає готові дату й час (n.at). Іра змінить у календарі апки
   const story = all('Supabase - Get Story')[0] || null;
   const now = DateTime.now().setZone('Europe/Kyiv');
-  const d = n.when === 'tmr' ? now.plus({ days: 1 }) : now;
+  let d = n.when === 'tmr' ? now.plus({ days: 1 }) : now;
   let times = s.slot_times;
   if (typeof times === 'string') { try { times = JSON.parse(times); } catch (e) { times = {}; } }
-  const def = /^([01]\\d|2[0-3]):[0-5]\\d$/.test(String((times || {}).telegram || '')) ? String(times.telegram) : '10:00';
+  const def = /^([01]\\d|2[0-3]):[0-5]\\d$/.test(String((times || {}).instagram || '')) ? String(times.instagram) : '19:00';
   let time = def;
-  if (n.when === 'now') {
+  if (n.at) { d = DateTime.fromISO(n.at.date, { zone: 'Europe/Kyiv' }); time = n.at.time; }
+  else if (n.when === 'now') {
     let e = now.plus({ minutes: 60 });
     if (e.minute || e.second || e.millisecond) e = e.startOf('hour').plus({ hours: 1 });
     const t = e.hasSame(now, 'day') ? e.toFormat('HH:mm') : '23:00';
     if (t > def) time = t > '23:00' ? '23:00' : t;
   }
   const date = d.toFormat('yyyy-MM-dd');
+  const days = Math.round(d.startOf('day').diff(now.startOf('day'), 'days').days);
+  const WD = ['понеділок', 'вівторок', 'середу', 'четвер', 'пʼятницю', 'суботу', 'неділю'];
+  const day_word = days <= 0 ? 'сьогодні' : days === 1 ? 'завтра' : WD[d.weekday - 1];
+  const choice = n.when === 'week' ? 'week' : days <= 0 ? 'now' : days === 1 ? 'tmr' : 'date';
   const plan_row = story ? {
-    day: ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Нд'][d.weekday - 1], platform: 'telegram', slot_type: 'content',
+    day: ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Нд'][d.weekday - 1], platform: 'instagram', slot_type: 'feed',
     pillar: story.pillar || 'personal_experience', tour_id: null, hotel_id: story.hotel_id || null, story_id: story.id, pair_key: null,
     note: null, status: 'draft', week_start: d.startOf('week').toFormat('yyyy-MM-dd'), scheduled_for: date, slot_time: time, review_status: 'generating'
   } : null;
-  return [{ json: { ...out, story, date, date_label: d.toFormat('dd.MM'), time, plan_row } }];
+  return [{ json: { ...out, story, date, date_label: d.toFormat('dd.MM'), time, day_word, choice, plan_row } }];
 }
 if (n.route === 'ppost') {
   // ✅ Виклала → published; 📅 На завтра → дата +1 день; ⏭ Не буду → skipped. Лише для ще затверджених (повторне натискання нічого не ламає)
@@ -431,22 +450,34 @@ text = text.replace(/^\\/story(@\\w+)?\\s*/i, '').trim();
 const words = text ? text.split(/\\s+/).length : 0;
 return [{ json: { ...r, story_raw: text, words, long_enough: words >= 12 } }];`
 
+// Сет L (19.12): роутер — той самий один виклик gpt-4.1, але відповідь = список постів (posts[]), а не одна історія
 const STORY_SYSTEM = [
-  'Ти готуєш голосову історію Ірини (TravelLab, luxury travel агентка) для черги постів. Дано розшифровку голосового — можуть бути помилки розпізнавання, слова-паразити, повтори — і список готелів бази.',
-  'clean: та сама історія її словами, від першої особи, як вона розповіла. Прибери «ну», «ееее», «коротше», повтори й обірвані фрази, виправ очевидні помилки розпізнавання (назви готелів і місць — за списком). НЕ скорочуй суть, НЕ додавай подробиць, оцінок і висновків, яких вона не казала. Імена клієнтів заміни на «клієнти», «пара», «мама з донькою» тощо.',
-  'title: 3–6 слів, про що історія (для звіту Владу).',
-  'hotel_id: id готелю зі списку, якщо історія саме про нього; інакше null. destination: країна або острів, якщо названо; інакше null.',
-  'is_story: false, якщо це не історія з поїздок/роботи (тест мікрофона, випадкове повідомлення, питання до бота).',
-  'Відповідь — СТРОГО JSON без іншого тексту: {"clean": "...", "title": "...", "hotel_id": "HTL-…" або null, "destination": "..." або null, "is_story": true}',
+  'Ти розбираєш голосове (або вставлений текст) Ірини — TravelLab, luxury travel агентка — для черги постів Instagram. Дано сьогоднішню дату, список готелів бази і розшифровку: можуть бути помилки розпізнавання, слова-паразити, повтори. Голосове може бути довгим (до 10 хв) і містити кілька окремих думок.',
+  '1) Поділи на ПОСТИ: одна думка = один пост. Думка — це окрема історія, окремий готель або окреме прохання про підбірку. Одну історію, яку вона розповідає довго, НЕ дроби: це один пост. Вступ на кшталт «зараз розкажу кілька речей» — не пост. Максимум 5 постів; якщо думок більше — перші 5 і "more": true.',
+  '2) kind кожного поста:',
+  '- "hotel" — думка саме про ОДИН готель зі списку бази (її враження, деталь, для кого він).',
+  '- "collection" — ЛИШЕ коли вона прямо просить підбірку / добірку / топ-N / «edit» / порівняння кількох готелів чи напрямків і перелічує або описує їх («зроби підбірку трьох резортів Занзібару…», «порівняй п\'ять напрямків на зиму»). Історія, у якій згадано два готелі, — НЕ підбірка.',
+  '- "story" — будь-яка інша думка для поста: історія з поїздки чи з клієнтами, екскурсія, напрямок, порада, тема.',
+  '- "none" — не пост: тест мікрофона, питання до бота, службова фраза без змісту.',
+  '3) when — ЛИШЕ якщо вона сама сказала про час для цієї думки (або «усі на завтра» — тоді для всіх): "now" (сьогодні, зараз, одразу), "tmr" (завтра), "week" (у план тижня, потім, не терміново), "date" + "date": "YYYY-MM-DD" (конкретний день: «у четвер», «22 грудня» — найближчий такий день, не раніше сьогодні). Не сказала — null. Не вигадуй час.',
+  '4) text — ця думка її словами, від першої особи, як вона розповіла. Прибери «ну», «ееее», «коротше», повтори, обірвані фрази і службові слова про час і тип («це на завтра», «зроби підбірку», «наступна думка»). Виправ очевидні помилки розпізнавання (назви готелів — за списком). НЕ скорочуй суть, НЕ додавай подробиць, оцінок і висновків, яких вона не казала. Імена клієнтів заміни на «клієнти», «пара», «мама з донькою» тощо.',
+  '5) Якщо це ЗАВДАННЯ для ШІ (ТЗ: «Створи карусель…», «Формат: …», «Стиль: …», «Для кожного готелю розкрий…») — НЕ переписуй його від першої особи і не вигадуй факти. У text — лише зміст про готелі чи напрямки, який у ній є. У ask — коротко її побажання до формату, структури, стилю, обкладинки, акцентів.',
+  '6) ask — побажання до поста (формат, кількість слайдів, обкладинка, стиль, на що звернути увагу), якщо вона їх сказала; інакше null.',
+  '7) title — 3–6 слів, про що пост. hotel_id — id зі списку, якщо думка саме про один готель бази; інакше null. destination — країна або острів, якщо названо; інакше null.',
+  '8) collection — лише для kind "collection": {"theme": "тема її словами або null", "items": [{"name": "як вона назвала", "hotel_id": "HTL-… зі списку або null", "place": true якщо це напрямок / острів / країна, а не готель, "words": "що вона сказала саме про цей пункт, її словами, або null"}]} у її порядку. Для інших kind — null.',
+  'Відповідь — СТРОГО JSON без іншого тексту: {"posts": [{"kind": "story", "title": "...", "text": "...", "when": null, "date": null, "hotel_id": null, "destination": null, "ask": null, "collection": null}], "more": false}',
 ].join('\n')
 
 const storyPrompt = `const r = $json;
 const all = (x) => { try { return $(x).all().map(i => i.json).filter(j => j && j.hotel_id); } catch (e) { return []; } };
 const hotels = all('Supabase - Get Hotels').map(h => h.hotel_id + ' — ' + (h.name || '') + (h.country ? ' (' + h.country + ')' : '')).join('\\n');
-const user = 'ГОТЕЛІ БАЗИ:\\n' + (hotels || '—') + '\\n\\nРОЗШИФРОВКА ІСТОРІЇ ІРИНИ:\\n<<<\\n' + r.story_raw + '\\n>>>';
+const today = DateTime.now().setZone('Europe/Kyiv');
+const WD = ['понеділок', 'вівторок', 'середа', 'четвер', 'пʼятниця', 'субота', 'неділя'];
+const user = 'СЬОГОДНІ: ' + today.toFormat('yyyy-MM-dd') + ', ' + WD[today.weekday - 1] + '\\n\\nГОТЕЛІ БАЗИ:\\n' + (hotels || '—') + '\\n\\nРОЗШИФРОВКА ІРИНИ:\\n<<<\\n' + r.story_raw + '\\n>>>';
 return [{ json: { ...r, systemPrompt: ${JSON.stringify(STORY_SYSTEM)}, userPrompt: user } }];`
 
-const storyRow = `// Відповідь моделі → рядок story_queue. Модель не відповіла — пишемо сиру розшифровку (історія не губиться)
+const storyRow = `// Відповідь моделі → рядки story_queue (одна думка = один рядок, спільний batch_id). Модель не відповіла — один рядок
+// із сирою розшифровкою (історія не губиться, далі кнопки, як раніше)
 const r = $('Code - Story Text').first().json;
 let o = null;
 try {
@@ -456,44 +487,171 @@ try {
   const raw = String((block && block.text) || j.text || '').trim().replace(/^\\\`\\\`\\\`json\\s*|\\\`\\\`\\\`$/g, '');
   o = JSON.parse(raw);
 } catch (e) { o = null; }
-const ids = new Set($('Supabase - Get Hotels').all().map(i => i.json.hotel_id).filter(Boolean));
-const clean = o && typeof o.clean === 'string' && o.clean.trim().length > 20 ? o.clean.trim() : r.story_raw;
-const row = {
-  pillar: 'personal_experience',
-  hotel_id: o && ids.has(o.hotel_id) ? o.hotel_id : null,
-  destination: o && typeof o.destination === 'string' && o.destination.trim() ? o.destination.trim().slice(0, 120) : null,
-  transcript_raw: r.story_raw,
-  transcript_clean: clean,
-  status: 'new',
-};
-const title = o && typeof o.title === 'string' && o.title.trim() ? o.title.trim().slice(0, 80) : clean.split(/\\s+/).slice(0, 6).join(' ') + '…';
-return [{ json: { ...r, row, title, is_story: !(o && o.is_story === false) } }];`
+const byId = Object.fromEntries($('Supabase - Get Hotels').all().map(i => i.json).filter(h => h && h.hotel_id).map(h => [h.hotel_id, h]));
+const str = (v, n) => typeof v === 'string' && v.trim() ? v.trim().slice(0, n) : null;
+const today = DateTime.now().setZone('Europe/Kyiv').startOf('day');
+const uuid = () => 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => { const v = Math.random() * 16 | 0; return (c === 'x' ? v : (v & 3 | 8)).toString(16); });
+const batch = uuid();
+const parsed = !!(o && Array.isArray(o.posts));
+const posts = parsed ? o.posts : [{ kind: 'story', text: r.story_raw }];
+const real = posts.filter(p => p && typeof p === 'object' && p.kind !== 'none');
+const rows = [];
+for (const p of real) {
+  if (rows.length >= 5) break;
+  let kind = ['story', 'hotel', 'collection'].includes(p.kind) ? p.kind : 'story';
+  let hotel_id = byId[p.hotel_id] ? p.hotel_id : null;
+  let collection = null;
+  if (kind === 'collection') {
+    const c = p.collection && typeof p.collection === 'object' ? p.collection : {};
+    const items = (Array.isArray(c.items) ? c.items : []).filter(x => x && typeof x === 'object').map(x => {
+      const hid = byId[x.hotel_id] ? x.hotel_id : null;
+      return { name: str(x.name, 120) || (hid ? byId[hid].name : null), hotel_id: hid, place: x.place === true && !hid, words: str(x.words, 1500) };
+    }).filter(x => x.name).slice(0, 12);
+    // «підбірка» з одного пункту — звичайний пост
+    if (items.length >= 2) { collection = { theme: str(c.theme, 160), items }; hotel_id = null; }
+    else { kind = hotel_id ? 'hotel' : 'story'; if (!hotel_id && items[0] && items[0].hotel_id) { hotel_id = items[0].hotel_id; kind = 'hotel'; } }
+  }
+  if (kind === 'hotel' && !hotel_id) kind = 'story';
+  const text = str(p.text, 20000) || (collection ? collection.items.map(x => x.name + (x.words ? ' — ' + x.words : '')).join('. ') : null);
+  if (!text) continue;
+  let when = ['now', 'tmr', 'week', 'date'].includes(p.when) ? p.when : null;
+  let when_date = null;
+  if (when === 'date') {
+    const d = DateTime.fromISO(String(p.date || ''), { zone: 'Europe/Kyiv' });
+    const days = d.isValid ? Math.round(d.startOf('day').diff(today, 'days').days) : -1;
+    if (days < 0 || days > 60) when = null;
+    else if (days === 0) when = 'now';
+    else if (days === 1) when = 'tmr';
+    else when_date = d.toFormat('yyyy-MM-dd');
+  }
+  rows.push({
+    pillar: 'personal_experience', hotel_id, destination: str(p.destination, 120),
+    transcript_raw: r.story_raw, transcript_clean: text, status: 'new',
+    kind, title: str(p.title, 80) || text.split(/\\s+/).slice(0, 6).join(' ') + '…',
+    when_said: when, when_date, choice: when === 'week' ? 'week' : null, choice_at: when === 'week' ? new Date().toISOString() : null,
+    batch_id: batch, position: rows.length + 1, collection, ask: str(p.ask, 1500),
+  });
+}
+const more = parsed && (o.more === true || real.length > rows.length);
+return [{ json: { ...r, rows, more, parsed } }];`
+
+const storyNone = `${esc}
+const r = $('Code - Story Row').first().json;
+return [{ json: { chat_id: r.chat_id, kind: 'force',
+  text: hidden(r.story_url) + 'Тут я не почув думки для поста 🤔\\n\\nЯкщо це історія чи прохання про пост — запиши ще раз у відповідь на це повідомлення, будь ласка.'
+} }];`
 
 const storySaved = `${esc}
+// Підсумок «що я зрозумів» одним повідомленням + кнопки «коли» для постів без часу + запуск постів, яким Іра сама дала час
 const r = $('Code - Story Row').first().json;
 const res = $json;
+const base = { chat_id: r.chat_id, from_id: r.from_id, url: r.mini_app_url, button: 'Відкрити TravelLab', choices: [], go: [], admin_chat_id: r.admin_chat_id, admin_text: '', notify_admin: false };
 const ok = res.statusCode >= 200 && res.statusCode < 300;
-if (!ok) return [{ json: { chat_id: r.chat_id, kind: 'button', text: 'Не вдалось записати історію 🙈 Перешли це голосове ще раз трохи згодом — або Владу.', url: r.mini_app_url, button: 'Відкрити TravelLab' } }];
-const head = 'Дякую! Записав історію ✅\\n«' + r.title + '»'
-  + (r.is_story ? '' : '\\n\\n(Схоже, це не історія з поїздок — якщо випадково, скажи Владу, він прибере.)');
-// id історії → кнопки «коли публікувати»; без id (Supabase не повернув рядок) — як раніше, у план тижня
-const id = Array.isArray(res.body) && res.body[0] ? res.body[0].id : null;
-if (!id) return [{ json: { chat_id: r.chat_id, kind: 'button',
-  text: head + '\\n\\nВона піде в найближчий суботній пост — план тижня складаю в неділю ввечері. Текст побачиш в апці до публікації.',
-  url: r.mini_app_url, button: 'Відкрити TravelLab' } }];
-return [{ json: { chat_id: r.chat_id, kind: 'story_choice', story_id: id,
-  text: head + '\\n\\nКоли робимо пост?\\n🔥 Сьогодні або 📅 Завтра — напишу одразу і покладу в апку.\\n🗓 У план тижня — поставлю, коли складатиму план у неділю.' } }];`
+if (!ok) return [{ json: { ...base, kind: 'button', text: 'Не вдалось записати історію 🙈 Перешли це голосове ще раз трохи згодом — або Владу.' } }];
+const saved = (Array.isArray(res.body) ? res.body : []).filter(x => x && x.id).sort((a, b) => (a.position || 0) - (b.position || 0));
+if (!saved.length) return [{ json: { ...base, kind: 'button',
+  text: 'Дякую! Записав ✅\\n\\nПост поставлю, коли складатиму план тижня (неділя ввечері). Текст побачиш в апці до публікації.' } }];
+
+// Час постів, яким Іра сама дала день: час Instagram за замовчуванням (settings.slot_times перекриває); сьогодні — не раніше ніж
+// через годину (кругла година); кілька в один день — через 2 год; пізніше 23:00 — наступний день
+const s = {};
+for (const x of $('Supabase - Get Settings').all().map(i => i.json)) if (x && x.key) s[x.key] = x.value;
+let times = s.slot_times;
+if (typeof times === 'string') { try { times = JSON.parse(times); } catch (e) { times = {}; } }
+const def = /^([01]\\d|2[0-3]):[0-5]\\d$/.test(String((times || {}).instagram || '')) ? String(times.instagram) : '19:00';
+const Z = { zone: 'Europe/Kyiv' };
+const now = DateTime.now().setZone('Europe/Kyiv');
+const todayKey = now.toFormat('yyyy-MM-dd');
+const last = {};
+const slotFor = (date) => {
+  let d = DateTime.fromISO(date, Z);
+  for (let i = 0; i < 14; i++, d = d.plus({ days: 1 })) {
+    const key = d.toFormat('yyyy-MM-dd');
+    let t = DateTime.fromISO(key + 'T' + def, Z);
+    if (key === todayKey) { let e = now.plus({ minutes: 60 }); if (e.minute || e.second || e.millisecond) e = e.startOf('hour').plus({ hours: 1 }); if (e > t) t = e; }
+    if (last[key]) { const nx = DateTime.fromISO(key + 'T' + last[key], Z).plus({ hours: 2 }); if (nx > t) t = nx; }
+    if (t.toFormat('yyyy-MM-dd') === key && t.toFormat('HH:mm') <= '23:00') { last[key] = t.toFormat('HH:mm'); return { date: key, time: last[key] }; }
+  }
+  return null;
+};
+const WD = ['понеділок', 'вівторок', 'середу', 'четвер', 'пʼятницю', 'суботу', 'неділю'];
+const dayWord = (date) => { const d = DateTime.fromISO(date, Z); const n = Math.round(d.diff(now.startOf('day'), 'days').days); return n <= 0 ? 'сьогодні' : n === 1 ? 'завтра' : WD[d.weekday - 1]; };
+const label = (a) => dayWord(a.date) + ', ' + DateTime.fromISO(a.date, Z).toFormat('dd.MM') + ' о ' + a.time;
+const whenWord = (p) => p.when_said === 'now' ? 'на сьогодні' : p.when_said === 'tmr' ? 'на завтра' : p.when_said === 'week' ? 'у план тижня'
+  : p.when_said === 'date' && p.when_date ? 'на ' + dayWord(p.when_date) + ', ' + DateTime.fromISO(p.when_date, Z).toFormat('dd.MM') : '';
+const hotelName = (id) => { const h = $('Supabase - Get Hotels').all().map(i => i.json).find(x => x && x.hotel_id === id); return h ? h.name : ''; };
+const ICON = { story: '💬', hotel: '🏨', collection: '🗂' };
+const NUM = ['1️⃣', '2️⃣', '3️⃣', '4️⃣', '5️⃣'];
+const many = saved.length > 1;
+const lines = [], choices = [], go = [], admin = [];
+saved.forEach((p, i) => {
+  const kind = p.kind || 'story';
+  const n = many ? NUM[i] + ' ' : '';
+  const hn = kind === 'hotel' && p.hotel_id ? hotelName(p.hotel_id) : '';
+  let line = n + ICON[kind] + ' ' + (hn && !String(p.title || '').toLowerCase().includes(hn.toLowerCase()) ? hn + ': ' : '') + '«' + (p.title || 'історія') + '»';
+  if (kind === 'collection') {
+    const c = p.collection || {};
+    const items = Array.isArray(c.items) ? c.items : [];
+    const names = items.map(x => x.hotel_id ? hotelName(x.hotel_id) || x.name : x.name);
+    const missing = items.filter(x => !x.hotel_id && !x.place).map(x => x.name);
+    line = n + '🗂 Підбірка «' + (c.theme || p.title || 'підбірка') + '»: ' + names.join(', ')
+      + (missing.length && missing.length < items.length ? '\\n     ще нема в базі: ' + missing.join(', ') : '')
+      + '\\n     Записав 📝 Пост-підбірку зроблю, коли буде готовий її вигляд' + (p.when_said ? ' (ти просила ' + whenWord(p) + ' — памʼятаю)' : '') + '.';
+    admin.push('🗂 Іра записала підбірку «' + (c.theme || p.title || '') + '» (' + items.length + '): ' + names.join(', ')
+      + (missing.length ? '\\nНема в базі: ' + missing.join(', ') : '') + (p.when_said ? '\\nКоли просила: ' + whenWord(p) : '') + (p.ask ? '\\nПобажання: ' + p.ask : '')
+      + '\\nstory_queue ' + p.id + ' — пост-підбірку робить C2b/K.');
+  } else if (p.when_said === 'week') {
+    line += '\\n     → у план тижня 🗓 (поставлю, коли складатиму план у неділю)';
+  } else if (p.when_said) {
+    const a = slotFor(p.when_said === 'now' ? todayKey : p.when_said === 'tmr' ? now.plus({ days: 1 }).toFormat('yyyy-MM-dd') : p.when_date);
+    if (a) { go.push({ story_id: p.id, at: a }); line += '\\n     → Instagram, ' + label(a) + (p.when_said === 'now' && a.date !== todayKey ? ' (сьогодні вже пізно)' : '') + ' — пишу ✍️'; }
+    else { choices.push({ story_id: p.id, text: (many ? NUM[i] + ' ' : '') + '«' + (p.title || 'історія') + '» — коли робимо пост?' }); line += '\\n     → коли? обери кнопкою нижче 👇'; }
+  } else if (many) {
+    choices.push({ story_id: p.id, text: NUM[i] + ' «' + (p.title || 'історія') + '» — коли робимо пост?\\n🔥 Сьогодні · 📅 Завтра · 🗓 У план тижня' });
+    line += '\\n     → коли? обери кнопкою нижче 👇';
+  }
+  lines.push(line);
+});
+const admin_text = admin.join('\\n\\n');
+const extra = { admin_text, notify_admin: !!admin_text && !!r.admin_chat_id && String(r.admin_chat_id) !== String(r.chat_id), choices, go };
+const p0 = saved[0];
+// один пост без часу — як раніше: одне повідомлення з кнопками «коли»
+if (!many && (p0.kind || 'story') !== 'collection' && !p0.when_said) return [{ json: { ...base, ...extra, kind: 'story_choice', story_id: p0.id,
+  text: 'Дякую! Записав ✅\\n' + lines[0] + '\\n\\nКоли робимо пост для Instagram?\\n🔥 Сьогодні або 📅 Завтра — напишу одразу і покладу в апку.\\n🗓 У план тижня — поставлю, коли складатиму план у неділю.' } }];
+const k = saved.length;
+const head = many ? 'Дякую! Почув ' + k + ' ' + (k < 5 ? 'думки' : 'думок') + ' 👇' : 'Дякую! Записав ✅';
+const text = head + '\\n\\n' + lines.join('\\n\\n')
+  + (r.more ? '\\n\\nДумок було більше пʼяти — взяв перші 5. Решту запиши окремим голосовим 🙏' : '')
+  + (go.length > 1 ? '\\n\\nПро кожен готовий пост напишу окремо.' : go.length ? '\\n\\nЩойно пост буде готовий — напишу.' : '')
+  + '\\nЯкщо я щось зрозумів не так — скажи Владу.';
+return [{ json: { ...base, ...extra, kind: 'button', text } }];`
+
+const storyChoices = `// Кнопки «коли» під кожним постом без часу (лише коли постів кілька; один — кнопки вже в підсумку)
+const r = $('Code - Story Saved').first().json;
+return (r.choices || []).map(c => ({ json: { chat_id: r.chat_id, kind: 'story_choice', story_id: c.story_id, text: c.text } }));`
+
+const storyGoItems = `// Пости, яким Іра сама дала день: той самий шлях, що кнопка «🔥 Сьогодні» — виклик цього ж WF синтетичним callback
+// (без id → без answerCallbackQuery) з готовими датою й часом; по черзі (Execute чекає), щоб не впертись у ліміт OpenAI
+const r = $('Code - Story Saved').first().json;
+return (r.go || []).map(g => ({ json: {
+  callback_query: { id: null, data: 'st_now_' + g.story_id, from: { id: Number(r.from_id), is_bot: false }, message: { chat: { id: Number(r.chat_id) } } },
+  tl_at: g.at, tl_quiet: true
+} }));`
 
 // ───── «Коли публікувати» історію (16.11) ─────
 const storyWhen = `// Сьогодні/Завтра → генеруємо; «У план тижня» або історії вже нема в черзі — лише відповідь
 const r = $json;
 const st = r.story;
-const reply = (text) => [{ json: { chat_id: r.chat_id, kind: 'button', go: false, text, url: r.mini_app_url, button: 'Відкрити TravelLab' } }];
+const reply = (text, extra) => [{ json: { chat_id: r.chat_id, kind: 'button', go: false, week: false, text, url: r.mini_app_url, button: 'Відкрити TravelLab', ...(extra || {}) } }];
 if (!st) return reply('Не знайшов цю історію 🙈 Запиши її ще раз — /story.');
 if (st.status !== 'new') return reply('Ця історія вже в плані 🙌 Глянь в апці.');
-if (r.when === 'week') return reply('Ок 🗓 Історія чекає в черзі — поставлю її, коли складатиму план тижня (неділя ввечері). Текст побачиш в апці до публікації.');
-const day = r.when === 'tmr' ? 'завтра' : 'сьогодні';
-return [{ json: { ...r, go: true, day_word: day, wait_text: '✍️ Пишу пост з твоєю історією на ' + day + ' — це 1–2 хв. Напишу, щойно буде готовий.' } }];`
+const name = st.title ? '«' + st.title + '» ' : '';
+// Сет L: «У план тижня» тепер пишемо в базу (choice = week) — для таймера C2a
+if (r.when === 'week') return reply('Ок 🗓 Історія ' + name + 'чекає в черзі — поставлю її, коли складатиму план тижня (неділя ввечері). Текст побачиш в апці до публікації.',
+  { week: true, story_id: st.id, supabase_url: r.supabase_url });
+const whenText = 'на ' + r.day_word + ', ' + r.date_label + ' о ' + r.time;
+return [{ json: { ...r, go: true, when_text: whenText,
+  wait_text: r.quiet ? '' : '✍️ Пишу пост для Instagram з твоєю історією ' + whenText + ' — це 1–2 хв. Напишу, щойно буде готовий.' } }];`
 
 const storyGenInput = `// Вхід Post Generator — як у Buffer Filler (mode initial), але note порожній: без теми/аудиторії тижня
 ${RULES_JS}
@@ -505,10 +663,11 @@ const CUTOVER = new Date('2026-09-19T12:00:00Z');
 const legacy = all('Supabase - Get Approved Posts').filter(p => p.content && p.created_at && new Date(p.created_at) >= CUTOVER);
 const goldenPlans = Object.fromEntries(all('Supabase - Get Golden Plans').map(p => [p.id, p]));
 const golden = all('Supabase - Get Golden Versions').filter(v => v.text).sort((a, b) => String(b.golden_at).localeCompare(String(a.golden_at)))
-  .filter(v => (goldenPlans[v.content_plan_id] || {}).platform === 'telegram').slice(0, 2).map(v => ({ text: v.text }));
+  .filter(v => (goldenPlans[v.content_plan_id] || {}).platform === plan.platform).slice(0, 2).map(v => ({ text: v.text }));
 const rules = pickIraRules(all('Supabase - Get Rules'), plan);
 return [{ json: applyIraRules({
   mode: 'initial',
+  form: 'story', // Сет L: форма «історія» явно (FORM_BY_SLOT дає story лише для TG Сб)
   slot: { day: plan.day, platform: plan.platform, slot_type: plan.slot_type, pillar: plan.pillar, note: '' },
   week_parity: DateTime.fromISO(plan.scheduled_for).weekNumber % 2 === 0 ? 'even' : 'odd',
   tour: null, hotel: plan.hotel_id ? hotels[plan.hotel_id] || null : null, story: r.story,
@@ -535,7 +694,7 @@ return [{ json: {
     p_form: g.form || null,
     p_key_idea: g.key_idea || null,
     p_model: 'gpt-4.1',
-    p_prompt_version: 'PRMPT-011 v5 · story_bot',
+    p_prompt_version: 'PRMPT-011 v5 · story_bot_ig',
     p_lint: lintErr.length ? { errors: lintErr, attempts: g.attempts || null } : null,
     p_missing_facts: g.needs_data ? [{ field: 'unknown', note: 'генератор: бракує даних' }] : [],
     p_review_status: 'ready_for_review'
@@ -555,7 +714,7 @@ else { ok = $json.statusCode >= 200 && $json.statusCode < 300; if (!ok) note = '
 const base = r.mini_app_url;
 const postUrl = planId && base ? base + '/?startapp=post_' + planId : base;
 if (ok) return [{ json: { ok: true, chat_id: r.chat_id, kind: 'button', url: postUrl, button: '👀 Глянути пост',
-  text: 'Готово ✨ Пост з твоєю історією на ' + r.day_word + ', ' + r.date_label + ' о ' + r.time + '.\\n\\nГлянь і затверди в апці — дату й час можна змінити там же.' } }];
+  text: 'Готово ✨ ' + (r.story.title ? '«' + r.story.title + '» — пост' : 'Пост з твоєю історією') + ' для Instagram ' + r.when_text + '.\\n\\nГлянь і затверди в апці — дату й час можна змінити там же.' } }];
 return [{ json: { ok: false, plan_id: planId, story_id: r.story.id, supabase_url: r.supabase_url,
   admin_chat_id: r.admin_chat_id, admin_text: '⚠️ Історія «' + String(r.story.transcript_clean || '').slice(0, 60) + '…» → пост на ' + r.date_label + ' не вийшов: ' + note,
   chat_id: r.chat_id, kind: 'button', url: postUrl, button: 'Відкрити TravelLab',
@@ -776,8 +935,8 @@ const driveList = (name, x, q, extra = {}) => node(name, 'n8n-nodes-base.httpReq
 const Y = 260
 const coreNodes = [
   node('Execute Workflow Trigger', 'n8n-nodes-base.executeWorkflowTrigger', 1.1, 0, { inputSource: 'passthrough' }),
-  node('Webhook - Test Update', 'n8n-nodes-base.webhook', 2, 0, { httpMethod: 'POST', path: 'travellab-bot-update-test', authentication: 'headerAuth', responseMode: 'onReceived', options: {} },
-    { webhookId: '6b2f0d8e-91a4-4c7b-a3e5-tl-bot-update-test', credentials: { httpHeaderAuth: CFG.webhookAuth }, y: 200 }),
+  node('Webhook - Test Update', 'n8n-nodes-base.webhook', 2, 0, { httpMethod: 'POST', path: CFG.hookPath, authentication: 'headerAuth', responseMode: 'onReceived', options: {} },
+    { webhookId: CFG.hookId, credentials: { httpHeaderAuth: CFG.webhookAuth }, y: 200 }),
   node('Code - Normalize', 'n8n-nodes-base.code', 2, 220, { jsCode: normalize }),
   ifNode('IF - Anything?', 440, "={{ $json.route !== 'ignore' }}"),
   getAll('Supabase - Get Settings', 660, 'settings'),
@@ -868,8 +1027,22 @@ const coreNodes = [
     builtInTools: {}, options: {},
   }, { credentials: { openAiApi: CFG.openai }, onError: 'continueRegularOutput', y: 5 * Y }),
   node('Code - Story Row', 'n8n-nodes-base.code', 2, 3740, { jsCode: storyRow }, { executeOnce: true, y: 5 * Y }),
-  rest('HTTP - Insert Story', 3960, 'POST', "={{ $json.supabase_url }}/rest/v1/story_queue", '={{ JSON.stringify($json.row) }}', { prefer: 'return=representation', y: 5 * Y }),
+  ifNode('IF - Story Any Post?', 3850, '={{ $json.rows.length > 0 }}', { y: 5 * Y }),
+  node('Code - Story None', 'n8n-nodes-base.code', 2, 3960, { jsCode: storyNone }, { executeOnce: true, y: 6 * Y }),
+  // Сет L: усі пости одним запитом (масив), відповідь — рядки з id у тому ж порядку (сортуємо за position)
+  rest('HTTP - Insert Story', 3960, 'POST', "={{ $json.supabase_url }}/rest/v1/story_queue", '={{ JSON.stringify($json.rows) }}', { prefer: 'return=representation', y: 5 * Y }),
   node('Code - Story Saved', 'n8n-nodes-base.code', 2, 4180, { jsCode: storySaved }, { executeOnce: true, y: 5 * Y }),
+  // після підсумку (гілка Code - Reply вище на полотні — v1 виконує її першою): Владу про підбірку → кнопки «коли» → пости з часом
+  ifNode('IF - Story Admin?', 4400, '={{ $json.notify_admin }}', { y: 5.3 * Y }),
+  node('Telegram - Story Admin', 'n8n-nodes-base.telegram', 1.2, 4620, {
+    chatId: '={{ $json.admin_chat_id }}', text: '={{ $json.admin_text }}',
+    additionalFields: { appendAttribution: false, disable_web_page_preview: true },
+  }, { ...tgc, onError: 'continueRegularOutput', y: 5.3 * Y }),
+  node('Code - Story Choices', 'n8n-nodes-base.code', 2, 4400, { jsCode: storyChoices }, { executeOnce: true, y: 5.6 * Y }),
+  node('Code - Story Go Items', 'n8n-nodes-base.code', 2, 4400, { jsCode: storyGoItems }, { executeOnce: true, y: 5.9 * Y }),
+  node('Execute - Story Post (self)', 'n8n-nodes-base.executeWorkflow', 1.2, 4620, {
+    source: 'database', workflowId: { __rl: true, value: CFG.selfId, mode: 'id' }, mode: 'each', options: { waitForSubWorkflow: true },
+  }, { onError: 'continueRegularOutput', y: 5.9 * Y }),
   // «🎬 Відео» — ряд під історіями
   node('Code - Video Ask', 'n8n-nodes-base.code', 2, 2200, { jsCode: videoAsk }, { executeOnce: true, y: 7 * Y }),
   driveList('HTTP - List Inbox', 2200, "'" + CFG.inboxId + "' in parents and trashed=false", { y: 8 * Y }),
@@ -909,7 +1082,7 @@ const coreNodes = [
   ifNode('IF - Story Go?', 2420, '={{ $json.go }}', { y: 15 * Y }),
   // замок: історію бере лише одне натискання (і не та, що вже в плані тижня)
   rest('HTTP - Lock Story', 2640, 'PATCH', "={{ $json.supabase_url }}/rest/v1/story_queue?id=eq.{{ $json.story.id }}&status=eq.new",
-    "={{ JSON.stringify({ status: 'used' }) }}", { prefer: 'return=representation', y: 15 * Y }),
+    "={{ JSON.stringify({ status: 'used', choice: $json.choice || null, choice_at: $now.toISO() }) }}", { prefer: 'return=representation', y: 15 * Y }),
   ifNode('IF - Story Locked?', 2860, '={{ $json.statusCode >= 200 && $json.statusCode < 300 && Array.isArray($json.body) && $json.body.length > 0 }}', { y: 15 * Y }),
   node('Code - Story Taken', 'n8n-nodes-base.code', 2, 3080, {
     jsCode: `const r = $('Code - Story When').first().json;\nreturn [{ json: { chat_id: r.chat_id, kind: 'button', text: 'Ця історія вже в плані 🙌 Глянь в апці.', url: r.mini_app_url, button: 'Відкрити TravelLab' } }];`,
@@ -917,6 +1090,13 @@ const coreNodes = [
   rest('HTTP - Insert Story Plan', 3080, 'POST', "={{ $('Code - Story When').first().json.supabase_url }}/rest/v1/content_plan",
     "={{ JSON.stringify($('Code - Story When').first().json.plan_row) }}", { prefer: 'return=representation', y: 15 * Y }),
   ifNode('IF - Story Plan Created?', 3300, '={{ $json.statusCode >= 200 && $json.statusCode < 300 && Array.isArray($json.body) && $json.body.length > 0 }}', { y: 15 * Y }),
+  // роутер голосового вже сказав «пишу» — тоді без «✍️ Пишу пост…»
+  ifNode('IF - Story Wait Msg?', 3410, "={{ !!$('Code - Story When').first().json.wait_text }}", { y: 14.5 * Y }),
+  // «🗓 У план тижня» → choice = week (лише поки історія в черзі)
+  ifNode('IF - Story Week?', 2640, '={{ $json.week === true }}', { y: 16.5 * Y }),
+  rest('HTTP - Story Week', 2860, 'PATCH', "={{ $json.supabase_url }}/rest/v1/story_queue?id=eq.{{ $json.story_id }}&status=eq.new",
+    "={{ JSON.stringify({ choice: 'week', choice_at: $now.toISO() }) }}", { y: 16.5 * Y }),
+  node('Code - Story Week Reply', 'n8n-nodes-base.code', 2, 3080, { jsCode: `return [{ json: $('Code - Story When').first().json }];` }, { executeOnce: true, y: 16.5 * Y }),
   node('Telegram - Story Writing', 'n8n-nodes-base.telegram', 1.2, 3520, {
     chatId: "={{ $('Code - Story When').first().json.chat_id }}", text: "={{ $('Code - Story When').first().json.wait_text }}",
     additionalFields: { appendAttribution: false },
@@ -1073,12 +1253,15 @@ const coreConnections = {
   'IF - Media Ack?': branches('Telegram - Media Ack'),
   'Code - Hotel Voice Input': to('Execute - Hotel Voice'),
   'Code - Story When': to('IF - Story Go?'),
-  'IF - Story Go?': branches('HTTP - Lock Story', 'Code - Reply'),
+  'IF - Story Go?': branches('HTTP - Lock Story', 'IF - Story Week?'),
+  'IF - Story Week?': branches('HTTP - Story Week', 'Code - Reply'),
+  ...chain('HTTP - Story Week', 'Code - Story Week Reply', 'Code - Reply'),
   'HTTP - Lock Story': to('IF - Story Locked?'),
   'IF - Story Locked?': branches('HTTP - Insert Story Plan', 'Code - Story Taken'),
   'Code - Story Taken': to('Code - Reply'),
   'HTTP - Insert Story Plan': to('IF - Story Plan Created?'),
-  'IF - Story Plan Created?': branches('Telegram - Story Writing', 'Code - Story Result'),
+  'IF - Story Plan Created?': branches('IF - Story Wait Msg?', 'Code - Story Result'),
+  'IF - Story Wait Msg?': branches('Telegram - Story Writing', 'Supabase - Get Approved Posts'),
   ...chain('Telegram - Story Writing', 'Supabase - Get Approved Posts', 'Supabase - Get Golden Versions', 'Supabase - Get Golden Plans',
     'Supabase - Get Rules', 'Code - Story Gen Input', 'Execute - Post Generator', 'Code - Story Gen Parse', 'IF - Story Generated?'),
   'IF - Story Generated?': branches('HTTP - Story Photos (ranked)', 'Code - Story Result'),
@@ -1102,7 +1285,14 @@ const coreConnections = {
   'IF - Story Voice?': branches('Telegram - Get Story File', 'Code - Story Text'),
   ...chain('Telegram - Get Story File', 'OpenAI - Transcribe Story', 'Code - Story Text', 'IF - Story Long Enough?'),
   'IF - Story Long Enough?': branches('Code - Story Prompt', 'Code - Story Too Short'),
-  ...chain('Code - Story Prompt', 'OpenAI - Clean Story', 'Code - Story Row', 'HTTP - Insert Story', 'Code - Story Saved', 'Code - Reply'),
+  ...chain('Code - Story Prompt', 'OpenAI - Clean Story', 'Code - Story Row', 'IF - Story Any Post?'),
+  'IF - Story Any Post?': branches('HTTP - Insert Story', 'Code - Story None'),
+  'Code - Story None': to('Code - Reply'),
+  'HTTP - Insert Story': to('Code - Story Saved'),
+  'Code - Story Saved': to('Code - Reply', 'IF - Story Admin?', 'Code - Story Choices', 'Code - Story Go Items'),
+  'IF - Story Admin?': branches('Telegram - Story Admin'),
+  'Code - Story Choices': to('Telegram - Reply (story choice)'),
+  'Code - Story Go Items': to('Execute - Story Post (self)'),
   'Code - Story Ask': to('Code - Reply'),
   'Code - Story Too Short': to('Code - Reply'),
   'IF - Has Questions?': branches('IF - Voice?', 'Code - Simple Reply'),
@@ -1142,10 +1332,15 @@ const botWf = (coreId) => ({
 })
 
 const CORE_ID = process.env.TL_VOICE_CORE_ID || 'rq6TbVhPdhaaHx4k'
-writeFileSync(join(here, 'voice_answers.json'), JSON.stringify(core, null, 2))
-writeFileSync(join(here, 'ira_bot.json'), JSON.stringify(botWf(CORE_ID), null, 2))
-
 const mode = process.argv[2] || 'dump'
+// Сет L: тестова копія ядра — свій вебхук (TL_TEST_HOOK), self-виклик на id копії, у файли не пишемо
+//   test-create            → створює «[TEST] …» (потім test-update <id>, щоб self-виклик ішов у копію)
+//   test-update <id>       → оновлює копію (TL_VOICE_CORE_ID=<id> підставляємо самі)
+const isTest = mode === 'test-create' || mode === 'test-update'
+if (!isTest) {
+  writeFileSync(join(here, 'voice_answers.json'), JSON.stringify(core, null, 2))
+  writeFileSync(join(here, 'ira_bot.json'), JSON.stringify(botWf(CORE_ID), null, 2))
+}
 if (mode === 'dump') console.log('dumped', coreNodes.length, 'nodes → n8n/voice_answers.json + n8n/ira_bot.json')
 else {
   const mcp = JSON.parse(readFileSync(join(here, '..', '..', '..', '.mcp.json'), 'utf8'))
@@ -1167,5 +1362,9 @@ else {
   } else if (mode === 'update') {
     await send(process.argv[3], core)
     if (process.argv[4]) await send(process.argv[4], botWf(process.argv[3]))
+  } else if (isTest) {
+    if (CFG.hookPath === 'travellab-bot-update-test') throw new Error('тестова копія: задай TL_TEST_HOOK (шлях не має збігатися з продом)')
+    const t = { ...core, name: '[TEST] ' + core.name + ' · Сет L' }
+    await send(mode === 'test-update' ? process.argv[3] : null, t)
   }
 }

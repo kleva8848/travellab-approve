@@ -67,7 +67,8 @@ const FALLBACK_TOPIC_BANK = [
 const rows = (n) => $(n).all().map(i => i.json).filter(j => Object.keys(j).length > 0);
 const tours = rows('Supabase - Get Ready Tours');
 const hotels = rows('Supabase - Get Ready Hotels');
-const stories = rows('Supabase - Get New Stories');
+// Сет L (19.12, SQL 030): підбірки з голосового (kind = collection) — не історія для суботнього слота; їх робить окремий сет (C2b/K)
+const stories = rows('Supabase - Get New Stories').filter(s => s.kind !== 'collection');
 // Сет 7 (24.11): останні 21 день плану (content_plan з hotel_id) — для скорингу готелів. Вузол з onError=continue: {error} без hotel_id відкидаємо
 const recent = rows('Supabase - Get Recent Plans').filter(r => r.hotel_id && r.scheduled_for);
 
@@ -270,7 +271,9 @@ const hotelName = (id) => { const h = hotels.find(x => x.hotel_id === id); retur
 const tourTitle = (id) => { const t = tours.find(x => x.tour_id === id); return t ? (t.title || id) : null; };
 // початок історії Іри (story_queue, бот «🎙 Розповісти історію») — лише для звіту
 const storySnip = pickedStory ? String(pickedStory.transcript_clean || pickedStory.transcript_raw || '').replace(/\s+/g, ' ').slice(0, 70) : null;
-return slots.map(s => ({ json: Object.assign(s, {
+// 07.12.2026 (Влад): Telegram і Threads поки вимкнено — Іра працює лише з Instagram. Повернути: прибрати 'telegram' зі списку.
+const OFF_PLATFORMS = ['telegram', 'threads'];
+return slots.filter(s => !OFF_PLATFORMS.includes(s.platform)).map(s => ({ json: Object.assign(s, {
   story_snip: s.story_id ? storySnip : null,
   week_start: WEEK_START, scheduled_for: dateOf(s.day), review_status: 'planned',
   hotel_name: s.hotel_id ? hotelName(s.hotel_id) : null, tour_title: s.tour_id ? tourTitle(s.tour_id) : null,
