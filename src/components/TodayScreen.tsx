@@ -94,7 +94,7 @@ export function TodayScreen({ me, queue, filter, setFilter, story, videos, queue
           <List title="Агент переробляє" items={working} onOpen={onOpen} badge={<span className="chip warn">переробляю</span>} />
           <List title="Затверджено" items={approved} onOpen={onOpen} action={(q) => <PublishedButton onClick={() => void pub.mark(q)} />} />
           {story && <StoryCard story={story} />}
-          {videos && <VideoRefs refs={videos.refs} onChanged={onChanged} onOpenVideo={onOpenVideo} />}
+          {false && videos && <VideoRefs refs={videos.refs} onChanged={onChanged} onOpenVideo={onOpenVideo} />}
         </>
       )}
       {me.is_admin && <RulesAdmin />}
