@@ -11,7 +11,8 @@
 //    обирає до need різних кадрів без людей/логотипів → Storage post-media/found/… → media (FND-…, hotel_id NULL, destination = назва пункту,
 //    source hotel_site | pexels, quality agent_found, джерело в description). hotel_id NULL навмисно: знайдені фото йдуть лише в підбірки,
 //    не змішуються з бібліотекою Іри для звичайних постів (tl_pick_media_ranked бере за hotel_id). Instagram не скрейпимо.
-// Тест: test-create → дві копії «[TEST] …» (генератор — тестова копія Сету K TL_TEST_GENERATOR_ID).
+// Прод (19.12): Build aQ7nPpjkyw7VJep9, Photos iQJL9LRtJl7G8Xmw. Тест: G1If4sPjJ6LQVMGX / 0UV2H7DGlTq4CL0u, генератор-копія xJ2mj6ro4Q4YI5u3 (вимкнені).
+// Pexels: TL_PEXELS_CRED_ID=<id credential> node n8n/build_collection.mjs update aQ7nPpjkyw7VJep9 — і далі activate (публікація).
 import { readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -27,7 +28,7 @@ const CFG = {
   // Pexels (Header Auth, Authorization: <ключ>) — заводить Влад; без нього напрямки беруть лише фото Іри з бази
   pexels: process.env.TL_PEXELS_CRED_ID ? { id: process.env.TL_PEXELS_CRED_ID, name: 'Pexels API' } : null,
   generatorId: isTest ? (process.env.TL_TEST_GENERATOR_ID || 'xJ2mj6ro4Q4YI5u3') : 'VZk3w2jPwXFexId2',
-  photosId: process.argv[4] || process.env.TL_COLLECTION_PHOTOS_ID || 'PHOTOS_ID',
+  photosId: process.argv[4] || process.env.TL_COLLECTION_PHOTOS_ID || (isTest ? '0UV2H7DGlTq4CL0u' : 'iQJL9LRtJl7G8Xmw'),
 }
 const sb = { supabaseApi: CFG.supabase }
 const tgc = { credentials: { telegramApi: CFG.telegram } }
@@ -593,7 +594,7 @@ if (mode === 'create' || mode === 'test-create') {
   n.parameters.workflowId.value = p.id
   await send(null, buildWf)
 } else if (mode === 'update' || mode === 'test-update') {
-  if (CFG.photosId === 'PHOTOS_ID') throw new Error('update <buildId> <photosId>')
+  if (!process.argv[3]) throw new Error('update <buildId> [photosId]  (прод: aQ7nPpjkyw7VJep9 iQJL9LRtJl7G8Xmw; тест: G1If4sPjJ6LQVMGX 0UV2H7DGlTq4CL0u)')
   await send(process.argv[4], photosWf)
   await send(process.argv[3], buildWf)
 }

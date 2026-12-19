@@ -73,7 +73,7 @@ const CFG = {
   // Сет L: роутер викликає цей самий WF (пост для кожної думки з часом); у тестовій копії — id копії
   selfId: process.env.TL_VOICE_CORE_ID || 'rq6TbVhPdhaaHx4k',
   // Сет K: пост-підбірку робить «[TravelLab] Collection Build (sub)» — n8n/build_collection.mjs; у тестовій копії — id тестової копії
-  collectionBuildId: process.env.TL_COLLECTION_BUILD_ID || 'COLLECTION_BUILD_ID',
+  collectionBuildId: process.env.TL_COLLECTION_BUILD_ID || 'aQ7nPpjkyw7VJep9',
   hookPath: process.env.TL_TEST_HOOK || 'travellab-bot-update-test',
   hookId: process.env.TL_TEST_HOOK_ID || '6b2f0d8e-91a4-4c7b-a3e5-tl-bot-update-test',
 }
