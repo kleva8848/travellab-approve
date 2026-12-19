@@ -13,7 +13,8 @@ const typo = JSON.parse(readFileSync(join(root, 'brand/typography.json'), 'utf8'
 const bad = new RegExp(typo.forbidden.join('|'))  // з великої літери: назви гарнітур; ключі спек cormorant/tenor/hand — лише ідентифікатори (малюються Jost)
 const SCAN = ['src', 'server', 'api', 'app', 'components', 'lib', 'n8n', 'scripts', 'public', 'index.html']
 const EXT = /\.(ts|tsx|js|mjs|cjs|css|html|json|svg)$/
-const SKIP = /node_modules|\.next|dist|\.git|tsbuildinfo|package-lock|check-fonts\.mjs|\.bundle\.mjs|patch-jost|\/brand\//
+// n8n/src — знімки живих WF з n8n до правок (бекапи), не код апки: старі назви шрифтів у них — історія
+const SKIP = /node_modules|\.next|dist|\.git|tsbuildinfo|package-lock|check-fonts\.mjs|\.bundle\.mjs|patch-jost|\/brand\/|\/n8n\/src\//
 const errors = []
 
 const walk = (p) => {
