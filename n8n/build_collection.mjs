@@ -595,6 +595,6 @@ if (mode === 'create' || mode === 'test-create') {
   await send(null, buildWf)
 } else if (mode === 'update' || mode === 'test-update') {
   if (!process.argv[3]) throw new Error('update <buildId> [photosId]  (прод: aQ7nPpjkyw7VJep9 iQJL9LRtJl7G8Xmw; тест: G1If4sPjJ6LQVMGX 0UV2H7DGlTq4CL0u)')
-  await send(process.argv[4], photosWf)
+  await send(CFG.photosId, photosWf)
   await send(process.argv[3], buildWf)
 }
