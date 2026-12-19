@@ -6,6 +6,7 @@ import { specLayer, swipeHint, textLayer, type PhotoSpec, type PhotoText, type S
 import { isStyle, loadPresets, pickStyle, PRESETS, STYLE_KEYS, type Preset, type StyleKey, type VisualStyle } from './presets.js'
 import { FONT, GAP, wordCount } from './typo.js'
 import { addWatermark, watermarkTag, type WmKind } from './watermark.js'
+import { collectionFrame, type CollectionText } from './collection.js'
 
 const BUCKET = 'post-media'
 
@@ -298,7 +299,7 @@ export type RenderedFile = { name: string; buf: Buffer; video?: boolean }
 type Rendered = { text: string; platform: string; files: RenderedFile[]; photo_text: string | null; pending: number; failed: string | null }
 // Відео-слайд (SQL 028): src = постер (по ньому рахуємо зону тексту), file = нормалізований mp4, key = ключ готового рендеру
 type SlideVideo = { file: string; key: string; platform: 'instagram' | 'telegram'; params: VideoSlideParams & { first: boolean } }
-type Slide = { id: string; i: number; src: string; path: string; swipe?: boolean; text: (PhotoText & { zone_hint?: string | null }) | null; spec: PhotoSpec | null; look: Preset | null; video?: SlideVideo }
+type Slide = { id: string; i: number; src: string; path: string; swipe?: boolean; text: (PhotoText & { zone_hint?: string | null }) | null; spec: PhotoSpec | null; look: Preset | null; video?: SlideVideo; coll?: { srcs: string[]; t: CollectionText } }
 type VideoMeta = { status: string | null; error: string | null; dur: number | null; poster: string | null; file: string | null }
 type Prepared = { planId: string; videos: Map<string, VideoMeta>; ids: string[]; text: string; platform: string; versionNo: number; edits: Record<string, PhotoEdit>; wm: WmKind | null; wmStory: WmKind | null; first: string | undefined; slides: Slide[]; cover: (PhotoText & { zone_hint?: string | null }) | null; style: VisualStyle; presets: Record<StyleKey, Preset>; storyNote: StoryNote | null }
 
@@ -313,6 +314,40 @@ const slideHash = (platform: string, tag: string, s: { id: string; text: unknown
 }
 const exportPath = (planId: string, hash: string) => `exports/${planId}/${REV}_${hash}.jpg`
 
+// ───────────── Підбірка (сет K, 19.12.2026) ─────────────
+// render_params.collection пише n8n «Collection Build»: обкладинка (фото, цифра, тема, підрядок) + слайд на пункт (назва, до 4 фото).
+// post_versions.media_ids = [фото обкладинки, перше фото кожного пункту] — для публікації й лічильників; повний склад сіток — тут.
+// Агент «текст на фото» (role=story) і правки чипами для підбірки не працюють: на слайдах лише цифра/тема й назви.
+type CollParams = { v: 1; cover: { media_id: string | null; num: number; title: string; sub?: string | null }; slides: { name: string; place?: boolean; media_ids: string[] }[] }
+type VersionRow = { id: string; text: string | null; media_ids: string[] | null; render_params: Record<string, unknown> | null }
+function asCollection(x: unknown): CollParams | null {
+  const c = x as CollParams | null
+  if (!c || typeof c !== 'object' || !c.cover || !Array.isArray(c.slides) || !c.slides.length) return null
+  return c
+}
+async function prepareCollection(planId: string, platform: string, versionNo: number, v: VersionRow, c: CollParams, presets: Record<StyleKey, Preset>): Promise<Prepared> {
+  const slidesIn = c.slides.slice(0, 9) // Instagram: до 10 слайдів разом з обкладинкою
+  const all = [...new Set([c.cover.media_id, ...slidesIn.flatMap((s) => s.media_ids ?? [])].filter((x): x is string => Boolean(x)))]
+  const m = all.length ? await db().from('media').select('media_id, storage_path').in('media_id', all) : { data: [], error: null }
+  if (m.error) throw m.error
+  const pathOf = new Map(((m.data ?? []) as { media_id: string; storage_path: string | null }[]).filter((x) => x.storage_path).map((x) => [x.media_id, x.storage_path as string]))
+  const params = v.render_params ?? {}
+  const tag = await watermarkTag()
+  const wm: WmKind | null = !tag ? null : postWm(params.wm)
+  const firstItem = (slidesIn[0]?.media_ids ?? []).map((id) => pathOf.get(id)).filter((x): x is string => Boolean(x))
+  const coverSrc = (c.cover.media_id && pathOf.get(c.cover.media_id)) || firstItem[0]
+  const spec: { id: string; srcs: string[]; t: CollectionText }[] = [
+    { id: c.cover.media_id ?? 'coll-cover', srcs: coverSrc ? [coverSrc] : [], t: { kind: 'cover', num: Number(c.cover.num) || slidesIn.length, title: String(c.cover.title || ''), sub: c.cover.sub ?? null } },
+    ...slidesIn.map((s, k) => ({ id: s.media_ids?.[0] ?? `coll-${k + 1}`, srcs: (s.media_ids ?? []).map((id) => pathOf.get(id)).filter((x): x is string => Boolean(x)).slice(0, 4), t: { kind: 'item' as const, name: String(s.name || '') } })),
+  ]
+  const slides: Slide[] = spec.map((s, i) => {
+    const h = createHash('sha1').update(JSON.stringify([REV, 'coll1', platform, tag, wm, s.srcs, s.t])).digest('hex').slice(0, 16)
+    return { id: s.id, i, src: s.srcs[0] ?? '', path: exportPath(planId, h), text: null, spec: null, look: null, coll: { srcs: s.srcs, t: s.t } }
+  })
+  const cover = c.cover.title ? { title: [String(c.cover.num || ''), c.cover.title].filter(Boolean).join(' ') } : null
+  return { planId, videos: new Map(), ids: slides.map((s) => s.id), text: String(v.text ?? ''), platform, versionNo, edits: {}, wm, wmStory: null, first: slides[0]?.id, slides, cover, style: 'classic', presets, storyNote: null }
+}
+
 // Усе потрібне для рендеру БЕЗ малювання: версія, фото, тексти на фото (кеш за media_id; Іра-текст агент не перебиває)
 async function prepare(planId: string): Promise<Prepared> {
   const p = await db().from('content_plan').select('platform, version_no, current_version_id, hotel_id, pillar, approved_at, published_at').eq('id', planId).maybeSingle()
@@ -323,6 +358,8 @@ async function prepare(planId: string): Promise<Prepared> {
     loadPresets(),
   ])
   if (v.error) throw v.error
+  const coll = asCollection((v.data?.render_params as Record<string, unknown> | null)?.collection)
+  if (coll && v.data) return prepareCollection(planId, String(p.data.platform), Number(p.data.version_no), v.data as VersionRow, coll, presets)
   const ids = ((v.data?.media_ids as string[] | null) ?? []).slice(0, 10)
   const m = ids.length ? await db().from('media').select('media_id, storage_path, type, poster_path, proc_status, proc_error, dur').in('media_id', ids) : { data: [], error: null }
   if (m.error) throw m.error
@@ -470,6 +507,22 @@ export async function render(planId: string, story?: number, pre?: Prepared, wit
         const dl = await db().storage.from(BUCKET).download(row.out_path)
         if (dl.error) throw dl.error
         return { name: `travellab_${pr.platform}_${s.i + 1}.mp4`, buf: Buffer.from(await dl.data.arrayBuffer()), video: true }
+      }
+      if (s.coll) {
+        // підбірка (сет K): сітка / обкладинка; у форматі сторіз її не віддаємо
+        if (story !== undefined) return null
+        const name = `travellab_${pr.platform}_${s.i + 1}.jpg`
+        const hit = await db().storage.from(BUCKET).download(s.path)
+        if (!hit.error) return { name, buf: Buffer.from(await hit.data.arrayBuffer()) }
+        const bufs = await Promise.all(s.coll.srcs.map(async (src) => {
+          const dl = await db().storage.from(BUCKET).download(src)
+          if (dl.error) throw dl.error
+          return Buffer.from(await dl.data.arrayBuffer())
+        }))
+        const out = await collectionFrame(bufs, s.coll.t, pr.wm)
+        const up = await db().storage.from(BUCKET).upload(s.path, out, { contentType: 'image/jpeg', upsert: true })
+        if (up.error) throw up.error
+        return { name, buf: out }
       }
       if (story !== undefined) {
         if (s.i !== story) return null

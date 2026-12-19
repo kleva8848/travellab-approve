@@ -44,7 +44,7 @@
 // той самий gpt-4.1 ділить на пости (одна думка = один рядок story_queue, спільний batch_id, максимум 5): kind story | hotel | collection,
 // when_said now | tmr | week | date з її слів. Сказала час → бот сам запускає гілку «Сьогодні/Завтра» для кожного поста (виклик цього ж
 // WF синтетичним callback st_now_/st_tmr_<id> + tl_at {date, time} + tl_quiet, по черзі). Не сказала → кнопки під кожним постом.
-// Підбірку лише записуємо (collection jsonb), пост-підбірку робить C2b/K; WF-018 її не бере. Пости з історій — Instagram (feed, 1 фото).
+// Підбірку (collection jsonb) з 19.12 одразу робить «Collection Build (sub)» (сет K, n8n/build_collection.mjs); WF-018 її не бере. Пости з історій — Instagram (feed, 1 фото).
 // Тестова копія: node n8n/build_voice_answers.mjs test-create → test-update <id> (свій вебхук, у файли не пише).
 import { readFileSync, writeFileSync } from 'node:fs'
 import { STORY_HINT_JS, STORY_MARK_RE } from './story_prompt.mjs'
@@ -72,6 +72,8 @@ const CFG = {
   destinationsId: '1R4jAWrdB-xMzB5Mf7BdCgGfX1J5ogpOV',
   // Сет L: роутер викликає цей самий WF (пост для кожної думки з часом); у тестовій копії — id копії
   selfId: process.env.TL_VOICE_CORE_ID || 'rq6TbVhPdhaaHx4k',
+  // Сет K: пост-підбірку робить «[TravelLab] Collection Build (sub)» — n8n/build_collection.mjs; у тестовій копії — id тестової копії
+  collectionBuildId: process.env.TL_COLLECTION_BUILD_ID || 'COLLECTION_BUILD_ID',
   hookPath: process.env.TL_TEST_HOOK || 'travellab-bot-update-test',
   hookId: process.env.TL_TEST_HOOK_ID || '6b2f0d8e-91a4-4c7b-a3e5-tl-bot-update-test',
 }
@@ -545,7 +547,7 @@ const storySaved = `${esc}
 // Підсумок «що я зрозумів» одним повідомленням + кнопки «коли» для постів без часу + запуск постів, яким Іра сама дала час
 const r = $('Code - Story Row').first().json;
 const res = $json;
-const base = { chat_id: r.chat_id, from_id: r.from_id, url: r.mini_app_url, button: 'Відкрити TravelLab', choices: [], go: [], admin_chat_id: r.admin_chat_id, admin_text: '', notify_admin: false };
+const base = { chat_id: r.chat_id, from_id: r.from_id, url: r.mini_app_url, button: 'Відкрити TravelLab', choices: [], go: [], cols: [], admin_chat_id: r.admin_chat_id, admin_text: '', notify_admin: false };
 const ok = res.statusCode >= 200 && res.statusCode < 300;
 if (!ok) return [{ json: { ...base, kind: 'button', text: 'Не вдалось записати історію 🙈 Перешли це голосове ще раз трохи згодом — або Владу.' } }];
 const saved = (Array.isArray(res.body) ? res.body : []).filter(x => x && x.id).sort((a, b) => (a.position || 0) - (b.position || 0));
@@ -583,7 +585,7 @@ const hotelName = (id) => { const h = $('Supabase - Get Hotels').all().map(i => 
 const ICON = { story: '💬', hotel: '🏨', collection: '🗂' };
 const NUM = ['1️⃣', '2️⃣', '3️⃣', '4️⃣', '5️⃣'];
 const many = saved.length > 1;
-const lines = [], choices = [], go = [], admin = [];
+const lines = [], choices = [], go = [], admin = [], cols = [];
 saved.forEach((p, i) => {
   const kind = p.kind || 'story';
   const n = many ? NUM[i] + ' ' : '';
@@ -596,10 +598,14 @@ saved.forEach((p, i) => {
     const missing = items.filter(x => !x.hotel_id && !x.place).map(x => x.name);
     line = n + '🗂 Підбірка «' + (c.theme || p.title || 'підбірка') + '»: ' + names.join(', ')
       + (missing.length && missing.length < items.length ? '\\n     ще нема в базі: ' + missing.join(', ') : '')
-      + '\\n     Записав 📝 Пост-підбірку зроблю, коли буде готовий її вигляд' + (p.when_said ? ' (ти просила ' + whenWord(p) + ' — памʼятаю)' : '') + '.';
+      + '';
+    // Сет K: підбірку робимо одразу — дата з її слів, інакше найближчий IG-час; фото добирає агент
+    const ca = slotFor(p.when_said === 'tmr' ? now.plus({ days: 1 }).toFormat('yyyy-MM-dd') : p.when_said === 'date' && p.when_date ? p.when_date : todayKey);
+    cols.push({ story_id: p.id, at: ca });
+    line += '\\n     → карусель для Instagram' + (ca ? ', ' + label(ca) : '') + ' — роблю ✍️ Фото добираю сам, це 2–4 хв.';
     admin.push('🗂 Іра записала підбірку «' + (c.theme || p.title || '') + '» (' + items.length + '): ' + names.join(', ')
       + (missing.length ? '\\nНема в базі: ' + missing.join(', ') : '') + (p.when_said ? '\\nКоли просила: ' + whenWord(p) : '') + (p.ask ? '\\nПобажання: ' + p.ask : '')
-      + '\\nstory_queue ' + p.id + ' — пост-підбірку робить C2b/K.');
+      + '\\nstory_queue ' + p.id + ' — роблю пост-підбірку (сет K).');
   } else if (p.when_said === 'week') {
     line += '\\n     → у план тижня 🗓 (поставлю, коли складатиму план у неділю)';
   } else if (p.when_said) {
@@ -613,7 +619,7 @@ saved.forEach((p, i) => {
   lines.push(line);
 });
 const admin_text = admin.join('\\n\\n');
-const extra = { admin_text, notify_admin: !!admin_text && !!r.admin_chat_id && String(r.admin_chat_id) !== String(r.chat_id), choices, go };
+const extra = { admin_text, notify_admin: !!admin_text && !!r.admin_chat_id && String(r.admin_chat_id) !== String(r.chat_id), choices, go, cols };
 const p0 = saved[0];
 // один пост без часу — як раніше: одне повідомлення з кнопками «коли»
 if (!many && (p0.kind || 'story') !== 'collection' && !p0.when_said) return [{ json: { ...base, ...extra, kind: 'story_choice', story_id: p0.id,
@@ -622,13 +628,17 @@ const k = saved.length;
 const head = many ? 'Дякую! Почув ' + k + ' ' + (k < 5 ? 'думки' : 'думок') + ' 👇' : 'Дякую! Записав ✅';
 const text = head + '\\n\\n' + lines.join('\\n\\n')
   + (r.more ? '\\n\\nДумок було більше пʼяти — взяв перші 5. Решту запиши окремим голосовим 🙏' : '')
-  + (go.length > 1 ? '\\n\\nПро кожен готовий пост напишу окремо.' : go.length ? '\\n\\nЩойно пост буде готовий — напишу.' : '')
+  + (go.length + cols.length > 1 ? '\\n\\nПро кожен готовий пост напишу окремо.' : go.length + cols.length ? '\\n\\nЩойно пост буде готовий — напишу.' : '')
   + '\\nЯкщо я щось зрозумів не так — скажи Владу.';
 return [{ json: { ...base, ...extra, kind: 'button', text } }];`
 
 const storyChoices = `// Кнопки «коли» під кожним постом без часу (лише коли постів кілька; один — кнопки вже в підсумку)
 const r = $('Code - Story Saved').first().json;
 return (r.choices || []).map(c => ({ json: { chat_id: r.chat_id, kind: 'story_choice', story_id: c.story_id, text: c.text } }));`
+
+// Сет K: підбірки → «[TravelLab] Collection Build (sub)» по черзі, не чекаючи (агент фото + генерація 2–4 хв; про готовність пише сам)
+const collectionGoItems = `const r = $('Code - Story Saved').first().json;
+return (r.cols || []).map(c => ({ json: { story_id: c.story_id, chat_id: r.chat_id, at: c.at, quiet: true } }));`
 
 const storyGoItems = `// Пости, яким Іра сама дала день: той самий шлях, що кнопка «🔥 Сьогодні» — виклик цього ж WF синтетичним callback
 // (без id → без answerCallbackQuery) з готовими датою й часом; по черзі (Execute чекає), щоб не впертись у ліміт OpenAI
@@ -1043,6 +1053,10 @@ const coreNodes = [
   node('Execute - Story Post (self)', 'n8n-nodes-base.executeWorkflow', 1.2, 4620, {
     source: 'database', workflowId: { __rl: true, value: CFG.selfId, mode: 'id' }, mode: 'each', options: { waitForSubWorkflow: true },
   }, { onError: 'continueRegularOutput', y: 5.9 * Y }),
+  node('Code - Collection Go Items', 'n8n-nodes-base.code', 2, 4400, { jsCode: collectionGoItems }, { executeOnce: true, y: 6.2 * Y }),
+  node('Execute - Collection Build', 'n8n-nodes-base.executeWorkflow', 1.2, 4620, {
+    source: 'database', workflowId: { __rl: true, value: CFG.collectionBuildId, mode: 'id' }, mode: 'each', options: { waitForSubWorkflow: false },
+  }, { onError: 'continueRegularOutput', y: 6.2 * Y }),
   // «🎬 Відео» — ряд під історіями
   node('Code - Video Ask', 'n8n-nodes-base.code', 2, 2200, { jsCode: videoAsk }, { executeOnce: true, y: 7 * Y }),
   driveList('HTTP - List Inbox', 2200, "'" + CFG.inboxId + "' in parents and trashed=false", { y: 8 * Y }),
@@ -1289,7 +1303,8 @@ const coreConnections = {
   'IF - Story Any Post?': branches('HTTP - Insert Story', 'Code - Story None'),
   'Code - Story None': to('Code - Reply'),
   'HTTP - Insert Story': to('Code - Story Saved'),
-  'Code - Story Saved': to('Code - Reply', 'IF - Story Admin?', 'Code - Story Choices', 'Code - Story Go Items'),
+  'Code - Story Saved': to('Code - Reply', 'IF - Story Admin?', 'Code - Story Choices', 'Code - Story Go Items', 'Code - Collection Go Items'),
+  'Code - Collection Go Items': to('Execute - Collection Build'),
   'IF - Story Admin?': branches('Telegram - Story Admin'),
   'Code - Story Choices': to('Telegram - Reply (story choice)'),
   'Code - Story Go Items': to('Execute - Story Post (self)'),
