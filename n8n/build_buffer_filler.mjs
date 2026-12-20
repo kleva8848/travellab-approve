@@ -21,6 +21,8 @@ const CFG = {
   telegram: { id: process.env.TL_TG_CRED_ID || 'n0IdHhMlzZgnnc7K', name: 'TravelLab Ira Bot' },
   // Основний генератор (PRMPT-011 v5) з 14.10; WF-043 rmfe3WbNRAOGUfqS — архів (v3, вимкнено)
   generatorId: process.env.TL_GENERATOR_ID || 'VZk3w2jPwXFexId2',
+  // Сет K4: «у поста бракує фото → агент» — [TravelLab] Post Photos (sub) WF-071 (n8n/build_post_photos.mjs)
+  postPhotosId: process.env.TL_POST_PHOTOS_ID || '6cm9YDHH6aOsUPcF',
 }
 const sb = { supabaseApi: CFG.supabase }
 const node = (name, type, typeVersion, x, parameters, extra = {}) => {
@@ -195,7 +197,7 @@ for (const p of plans.filter(p => eligible(p) && inWindow(p)).sort((a, b) => (a.
   const myRules = pickIraRules(rules, p);
   const note = topic ? 'Тема від Іри: ' + topic : (p.note || '');
   gen.push({
-    plan_id: p.id, orig_status: p.review_status, version_no: Number(p.version_no || 0), photo_count: p.hotel_id ? photoCount(p) : 0,
+    plan_id: p.id, orig_status: p.review_status, version_no: Number(p.version_no || 0), photo_count: photoCount(p), // K4: і без готелю (WF-071)
     input: {
       mode: 'initial',
       slot: { day: p.day, platform: p.platform, slot_type: p.slot_type, pillar: p.pillar, note },
@@ -207,7 +209,7 @@ for (const p of plans.filter(p => eligible(p) && inWindow(p)).sort((a, b) => (a.
       passthrough: { content_plan_id: p.id }
     }
   });
-  report.push({ ...row, decision: 'generate', golden_examples: golden.length, recent_about_hotel: recentAboutHotel(p).length, rules: myRules.length, photos: p.hotel_id ? photoCount(p) : 0 });
+  report.push({ ...row, decision: 'generate', golden_examples: golden.length, recent_about_hotel: recentAboutHotel(p).length, rules: myRules.length, photos: photoCount(p) });
 }
 
 const supabaseUrl = String(s.supabase_url || '').replace(/\\/$/, '');
@@ -270,11 +272,20 @@ return [{ json: {
 const versionBody = (trigger, promptVersion) => `={{ JSON.stringify((() => {
   const r = { ...$('Code - Parse Generation').first().json.rpc, p_trigger: '${trigger}'${promptVersion ? `, p_prompt_version: '${promptVersion}'` : ''} };
   const okIds = (j) => j && j.statusCode >= 200 && j.statusCode < 300 && Array.isArray(j.body) ? j.body : null;
+  // K4: Execute - Post Photos виконується в кожній ітерації (після ranked / запасного) — його media_ids головні
+  let pp = null;
+  try { pp = $('Execute - Post Photos').first().json; } catch (e) { pp = null; }
   const ranked = okIds($('HTTP - Pick Photos (ranked)').first().json);
-  const ids = ranked || okIds($('HTTP - Pick Photos').first().json) || [];
+  const ids = pp && Array.isArray(pp.media_ids) && pp.media_ids.length ? pp.media_ids : (ranked || okIds($('HTTP - Pick Photos').first().json) || []);
   if (ids.length) r.p_media_ids = ids;
   return r;
 })()) }}`
+
+const photoInput = `// Вхід WF-071 для поточного слота
+const g = $('Code - Parse Generation').first().json;
+const j = $input.first().json;
+const ids = j && j.statusCode >= 200 && j.statusCode < 300 && Array.isArray(j.body) ? j.body : [];
+return [{ json: { plan_id: g.plan_id, need: g.photo_count || 0, have_ids: ids, text: (g.rpc || {}).p_text || '' } }];`
 
 const record = `// Підсумок одного слота → static data; помилка → повернути статус
 const slot = $('Loop - Slots').first().json;
@@ -362,6 +373,11 @@ const nodes = [
   ifNode('IF - Ranked Picked?', 5170, '={{ $json.statusCode >= 200 && $json.statusCode < 300 && Array.isArray($json.body) }}', 'true', { y: LOOP_Y }),
   rest('HTTP - Pick Photos', 5170, 'POST', "={{ $('Loop - Slots').first().json.supabase_url }}/rest/v1/rpc/tl_pick_media",
     "={{ JSON.stringify({ p_plan_id: $('Code - Parse Generation').first().json.plan_id, p_count: $('Code - Parse Generation').first().json.photo_count || 0 }) }}", { prefer: 'return=representation', y: LOOP_Y + 160 }),
+  // K4: бракує фото → WF-071 (бібліотека Іри за темою → агент). Вхід = відповідь ranked / запасного саме цієї ітерації ($input)
+  node('Code - Photo Input', 'n8n-nodes-base.code', 2, 5225, { jsCode: photoInput }, { y: LOOP_Y - 160 }),
+  node('Execute - Post Photos', 'n8n-nodes-base.executeWorkflow', 1.2, 5250, {
+    source: 'database', workflowId: { __rl: true, value: CFG.postPhotosId, mode: 'id' }, mode: 'once', options: { waitForSubWorkflow: true },
+  }, { onError: 'continueRegularOutput', y: LOOP_Y - 160 }),
   rest('HTTP - Add Version', 5280, 'POST', "={{ $('Loop - Slots').first().json.supabase_url }}/rest/v1/rpc/tl_add_version",
     versionBody('buffer_filler'), { prefer: 'return=representation', y: LOOP_Y }),
   // Без SQL 009 check-констрейнт не знає 'buffer_filler' (23514) → повтор з 'initial'
@@ -397,8 +413,10 @@ const connections = {
   ...chain('Code - Generator Input', 'Execute - Post Generator', 'Code - Parse Generation', 'IF - Generated?'),
   'IF - Generated?': branches('HTTP - Pick Photos (ranked)', 'Code - Record Result'),
   'HTTP - Pick Photos (ranked)': to('IF - Ranked Picked?'),
-  'IF - Ranked Picked?': branches('HTTP - Add Version', 'HTTP - Pick Photos'),
-  'HTTP - Pick Photos': to('HTTP - Add Version'),
+  'IF - Ranked Picked?': branches('Code - Photo Input', 'HTTP - Pick Photos'),
+  'HTTP - Pick Photos': to('Code - Photo Input'),
+  'Code - Photo Input': to('Execute - Post Photos'),
+  'Execute - Post Photos': to('HTTP - Add Version'),
   ...chain('HTTP - Add Version', 'IF - Trigger Not Allowed?'),
   'IF - Trigger Not Allowed?': branches('HTTP - Add Version (initial)', 'Code - Record Result'),
   'HTTP - Add Version (initial)': to('Code - Record Result'),

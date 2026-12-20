@@ -15,6 +15,8 @@ const CFG = {
   telegram: { id: process.env.TL_TG_CRED_ID || 'n0IdHhMlzZgnnc7K', name: 'TravelLab Ira Bot' },
   // Основний генератор (PRMPT-011 v5) з 14.10; WF-043 rmfe3WbNRAOGUfqS — архів (v3, вимкнено)
   generatorId: process.env.TL_GENERATOR_ID || 'VZk3w2jPwXFexId2',
+  // Сет K4: «не той готель / не те місце» до фото від агента → [TravelLab] Post Photos (sub) WF-071 (redo: сам робить нову версію)
+  postPhotosId: process.env.TL_POST_PHOTOS_ID || '6cm9YDHH6aOsUPcF',
   openai: { id: 'W0SZsbrcQTP4Dcjx', name: 'n8n_easypanel_p2p_mira' },
   // TL_TEST=1 → тестова копія з іншим шляхом вебхука (прод не чіпаємо)
   test: process.env.TL_TEST === '1',
@@ -67,11 +69,19 @@ const editMode = !textNew.some(c => REWRITE.test(c.body));
 // Правила з попередніх правок Іри (ira_rules active; без таблиці — порожньо) → у вхід генератора (n8n/ira_rules.mjs)
 const iraRules = pickIraRules(all('Supabase - Get Rules'), plan);
 
+// K4: «не той готель / не те місце / це не той…» про фото, а в пості є фото від агента (FND-…) → пошук заново (WF-071), без генератора
+const WRONG = /не\\s+(той|та|те|ті)\\s+(готел|місц|остр|об.?єкт|фото|кадр|напрям)|це\\s+не\\s+(той|та|те)(?![а-яіїєґ])|чуж(ий|е|і)\\s+(готел|фото)|інш(ий|е)\\s+готел/i;
+const PHOTO_WORDS = /фот|кадр|картин|сітк|слайд|готел|місц/i;
+const fndIn = !!cur && (((cur.media_ids || []).some(x => String(x).startsWith('FND-'))) || JSON.stringify(((cur.render_params || {}).collection) || {}).includes('FND-'));
+const wrong = fresh.filter(c => WRONG.test(c.body || '') && (c.target === 'photo' || PHOTO_WORDS.test(c.body || '')));
+const wrongPhoto = fndIn && wrong.length ? { comment_id: wrong[0].id, comment: wrong.map(c => c.body).join('\\n'), author_tg_id: wrong[0].author_tg_id || null } : null;
+
 let feedback = textNew.map(c => c.body).join('\\n');
 if (feedback && earlier.length) feedback += '\\n\\nРаніше Іра вже просила по цьому посту (не повертай того, що вона прибрала):\\n' + earlier.join('\\n');
 
 return [{ json: applyIraRules({
   _ira_rules: iraRules,
+  _wrong_photo: wrongPhoto,
   _skip_text: textNew.length === 0,
   _plan: plan,
   _cur: cur,
@@ -321,6 +331,13 @@ const nodes = [
   // Правила Іри з правок (класифікатор «Learn From Edits»); помилка → без правил
   getAll('Supabase - Get Rules', 1720, 'ira_rules', null, { onError: 'continueRegularOutput' }),
   node('Code - Build Generator Input', 'n8n-nodes-base.code', 2, 1760, { jsCode: buildInput }),
+  ifTrue('IF - Wrong Photo?', 1780, '={{ !!$json._wrong_photo }}', -660),
+  node('Code - Wrong Photo Input', 'n8n-nodes-base.code', 2, 1820, {
+    jsCode: "const c = $json;\nreturn [{ json: { plan_id: c._plan.id, redo: c._wrong_photo } }];",
+  }, { y: -660 }),
+  node('Execute - Post Photos (redo)', 'n8n-nodes-base.executeWorkflow', 1.2, 1860, {
+    source: 'database', workflowId: { __rl: true, value: CFG.postPhotosId, mode: 'id' }, mode: 'once', options: { waitForSubWorkflow: false },
+  }, { onError: 'continueRegularOutput', y: -660 }),
   ifTrue('IF - Photo Comments?', 1800, '={{ ($json._photo_comment_ids || []).length > 0 }}', -440),
   node('Code - Build Photo Prompt', 'n8n-nodes-base.code', 2, 1840, { jsCode: photoPrompt }, { y: -440 }),
   node('OpenAI - Parse Photo', '@n8n/n8n-nodes-langchain.openAi', 2.3, 1880, {
@@ -414,6 +431,9 @@ nodes.push(
 const chain = (...names) => Object.fromEntries(names.slice(0, -1).map((n, i) => [n, { main: [[{ node: names[i + 1], type: 'main', index: 0 }]] }]))
 const connections = {
   ...chain('Webhook', 'Supabase - Get Plan', 'Supabase - Get Versions', 'Supabase - Get Comments', 'Supabase - Get Hotels', 'Supabase - Get Tours', 'Supabase - Get Stories', 'Supabase - Get Approved Posts', 'Supabase - Get Golden Versions', 'Supabase - Get Golden Plans', 'Supabase - Get Rules', 'Code - Build Generator Input', 'IF - Photo Comments?'),
+  'Code - Build Generator Input': { main: [[{ node: 'IF - Wrong Photo?', type: 'main', index: 0 }]] },
+  'IF - Wrong Photo?': { main: [[{ node: 'Code - Wrong Photo Input', type: 'main', index: 0 }], [{ node: 'IF - Photo Comments?', type: 'main', index: 0 }]] },
+  'Code - Wrong Photo Input': { main: [[{ node: 'Execute - Post Photos (redo)', type: 'main', index: 0 }]] },
   'IF - Photo Comments?': { main: [[{ node: 'Code - Build Photo Prompt', type: 'main', index: 0 }], [{ node: 'Code - Photo Edits', type: 'main', index: 0 }]] },
   ...chain('Code - Build Photo Prompt', 'OpenAI - Parse Photo', 'Code - Photo Edits', 'IF - Text Comments?'),
   'IF - Text Comments?': { main: [[{ node: 'IF - Edit Mode?', type: 'main', index: 0 }], [{ node: 'IF - Photo Parsed?', type: 'main', index: 0 }]] },

@@ -20,6 +20,8 @@ const CFG = {
   telegram: { id: process.env.TL_TG_CRED_ID || 'n0IdHhMlzZgnnc7K', name: 'TravelLab Ira Bot' },
   // Основний генератор (PRMPT-011 v5) з 14.10; WF-043 rmfe3WbNRAOGUfqS — архів (v3, вимкнено)
   generatorId: process.env.TL_GENERATOR_ID || 'VZk3w2jPwXFexId2',
+  // Сет K4: «у поста бракує фото → агент» — [TravelLab] Post Photos (sub) WF-071 (n8n/build_post_photos.mjs)
+  postPhotosId: process.env.TL_POST_PHOTOS_ID || '6cm9YDHH6aOsUPcF',
   // [TravelLab] Hotel Fact Write (sub) — n8n/build_hotel_fact.mjs
   hotelFactId: process.env.TL_HOTEL_FACT_ID || 'T8sUNWHQXxaztw7f',
 }
@@ -142,7 +144,7 @@ return [{ json: {
   _facts: facts,
   _tour_patches: Object.entries(tourPatch).map(([tour_id, patch]) => ({ tour_id, patch })),
   _qa: qa,
-  _photo_count: (cur && (cur.media_ids || []).length) || !plan.hotel_id ? 0 : photoCount,
+  _photo_count: (cur && (cur.media_ids || []).length) ? 0 : photoCount, // K4: і без готелю (WF-071)
   _gen: {
     mode: hasText ? 'regenerate' : 'initial',
     slot: { day: plan.day, platform: plan.platform, slot_type: plan.slot_type, pillar: plan.pillar, note },
@@ -196,13 +198,24 @@ return [{ json: {
 const versionBody = `={{ JSON.stringify((() => {
   const r = { ...$('Code - Parse Generation').first().json.rpc };
   const pick = $('HTTP - Pick Photos').first().json;
-  const ids = pick && pick.statusCode >= 200 && pick.statusCode < 300 && Array.isArray(pick.body) ? pick.body : [];
+  let pp = null;
+  try { pp = $('Execute - Post Photos').first().json; } catch (e) { pp = null; }
+  const ids = pp && Array.isArray(pp.media_ids) && pp.media_ids.length ? pp.media_ids : (pick && pick.statusCode >= 200 && pick.statusCode < 300 && Array.isArray(pick.body) ? pick.body : []);
   if (ids.length) r.p_media_ids = ids;
   return r;
 })()) }}`
 
+const photoInput = `// Вхід WF-071: що підібрав tl_pick_media (фото готелю Іри), скільки треба, новий текст
+const b = $('Code - Build').first().json;
+const g = $('Code - Parse Generation').first().json;
+const j = $('HTTP - Pick Photos').first().json;
+const ids = j && j.statusCode >= 200 && j.statusCode < 300 && Array.isArray(j.body) ? j.body : [];
+return [{ json: { plan_id: b._plan.id, need: b._photo_count || 0, have_ids: ids, text: (g.rpc || {}).p_text || '' } }];`
+
 const message = `// «Нова версія готова» — тому, хто відповідав (Іра або Влад на тесті)
 const b = $('Code - Build').first().json;
+let photoLine = '';
+try { photoLine = ($('Execute - Post Photos').first().json || {}).found_text || ''; } catch (e) { photoLine = ''; }
 const plan = b._plan;
 const hotel = (($('Code - Build').first().json._gen || {}).hotel) || null;
 const tour = (($('Code - Build').first().json._gen || {}).tour) || null;
@@ -211,7 +224,7 @@ const title = (hotel && hotel.name) || (tour && tour.title) || plan.pillar;
 const url = b.mini_app_url ? b.mini_app_url + '/?startapp=post_' + plan.id : '';
 return [{ json: {
   chat_id: String(b._inp.author_tg_id || b.admin_chat_id || ''),
-  text: '✨ Нова версія готова\\n' + title + ' · ' + plat + '\\n\\nДописав пост з твоїми відповідями. Глянеш?',
+  text: '✨ Нова версія готова\\n' + title + ' · ' + plat + '\\n\\nДописав пост з твоїми відповідями. Глянеш?' + (photoLine ? '\\n\\n' + photoLine : ''),
   url
 } }];`
 
@@ -269,6 +282,11 @@ const nodes = [
   ifNode('IF - Generated?', 4840, '={{ $json._ok }}'),
   rest('HTTP - Pick Photos', 5060, 'POST', "={{ $('Code - Build').first().json.supabase_url }}/rest/v1/rpc/tl_pick_media",
     "={{ JSON.stringify({ p_plan_id: $('Code - Build').first().json._plan.id, p_count: $('Code - Build').first().json._photo_count || 0 }) }}", { prefer: 'return=representation' }),
+  // K4: бракує фото → WF-071 (бібліотека Іри за темою → агент)
+  node('Code - Photo Input', 'n8n-nodes-base.code', 2, 5170, { jsCode: photoInput }, { executeOnce: true, y: -150 }),
+  node('Execute - Post Photos', 'n8n-nodes-base.executeWorkflow', 1.2, 5225, {
+    source: 'database', workflowId: { __rl: true, value: CFG.postPhotosId, mode: 'id' }, mode: 'once', options: { waitForSubWorkflow: true },
+  }, { onError: 'continueRegularOutput', y: -150 }),
   rest('HTTP - Add Version', 5280, 'POST', "={{ $('Code - Build').first().json.supabase_url }}/rest/v1/rpc/tl_add_version", versionBody, { prefer: 'return=representation' }),
   ifNode('IF - Version Added?', 5500, '={{ $json.statusCode >= 200 && $json.statusCode < 300 }}'),
   rest('HTTP - Mark Applied', 5720, 'PATCH',
@@ -303,7 +321,7 @@ const connections = {
   'IF - Ready?': branches('Code - Hotel Facts', 'Code - Fail'),
   ...chain('Code - Hotel Facts', 'Execute - Hotel Fact Write', 'Code - Tour Patches', 'HTTP - Patch Tour', 'Code - Generator Input', 'Execute - Post Generator', 'Code - Parse Generation', 'IF - Generated?'),
   'IF - Generated?': branches('HTTP - Pick Photos', 'Code - Fail'),
-  ...chain('HTTP - Pick Photos', 'HTTP - Add Version', 'IF - Version Added?'),
+  ...chain('HTTP - Pick Photos', 'Code - Photo Input', 'Execute - Post Photos', 'HTTP - Add Version', 'IF - Version Added?'),
   'IF - Version Added?': branches('HTTP - Mark Applied', 'Code - Fail'),
   ...chain('HTTP - Mark Applied', 'Code - Message', 'Telegram - New Version'),
   'Code - Fail': to('IF - Report?'),

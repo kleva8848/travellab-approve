@@ -2994,7 +2994,7 @@
         3900
       ],
       "parameters": {
-        "jsCode": "// Відповідь генератора → що писати у версію (як Buffer Filler)\nconst g = $json || {};\nconst plan = $('HTTP - Insert Story Plan').first().json.body[0];\nconst ok = !!(g.status && g.status !== 'failed' && g.text);\nconst lintErr = g.lint_errors || [];\nreturn [{ json: {\n  _ok: ok,\n  _error: ok ? '' : String(g.error || g.status || 'генератор не повернув текст').slice(0, 300),\n  plan_id: plan.id,\n  photo_count: plan.hotel_id ? 1 : 0,\n  rpc: ok ? {\n    p_content_plan_id: plan.id,\n    p_text: g.text,\n    p_trigger: 'initial',\n    p_expected_version_no: 0,\n    p_hooks: Array.isArray(g.hooks) && g.hooks.length ? g.hooks : null,\n    p_form: g.form || null,\n    p_key_idea: g.key_idea || null,\n    p_model: 'gpt-4.1',\n    p_prompt_version: 'PRMPT-011 v5 · story_bot_ig',\n    p_lint: lintErr.length ? { errors: lintErr, attempts: g.attempts || null } : null,\n    p_missing_facts: g.needs_data ? [{ field: 'unknown', note: 'генератор: бракує даних' }] : [],\n    p_review_status: 'ready_for_review'\n  } : null\n} }];"
+        "jsCode": "// Відповідь генератора → що писати у версію (як Buffer Filler)\nconst g = $json || {};\nconst plan = $('HTTP - Insert Story Plan').first().json.body[0];\nconst ok = !!(g.status && g.status !== 'failed' && g.text);\nconst lintErr = g.lint_errors || [];\nreturn [{ json: {\n  _ok: ok,\n  _error: ok ? '' : String(g.error || g.status || 'генератор не повернув текст').slice(0, 300),\n  plan_id: plan.id,\n  // K4: фото й без готелю (IG feed = 1): свої Іри за hotel_id → її бібліотека за темою → агент WF-071\n  photo_count: 1,\n  rpc: ok ? {\n    p_content_plan_id: plan.id,\n    p_text: g.text,\n    p_trigger: 'initial',\n    p_expected_version_no: 0,\n    p_hooks: Array.isArray(g.hooks) && g.hooks.length ? g.hooks : null,\n    p_form: g.form || null,\n    p_key_idea: g.key_idea || null,\n    p_model: 'gpt-4.1',\n    p_prompt_version: 'PRMPT-011 v5 · story_bot_ig',\n    p_lint: lintErr.length ? { errors: lintErr, attempts: g.attempts || null } : null,\n    p_missing_facts: g.needs_data ? [{ field: 'unknown', note: 'генератор: бракує даних' }] : [],\n    p_review_status: 'ready_for_review'\n  } : null\n} }];"
       },
       "executeOnce": true
     },
@@ -3161,6 +3161,43 @@
       "onError": "continueRegularOutput"
     },
     {
+      "id": "code-story-photo-input",
+      "name": "Code - Story Photo Input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5830,
+        3640
+      ],
+      "parameters": {
+        "jsCode": "const g = $('Code - Story Gen Parse').first().json;\nconst okIds = (j) => j && j.statusCode >= 200 && j.statusCode < 300 && Array.isArray(j.body) ? j.body : null;\nlet ids = okIds($('HTTP - Story Photos (ranked)').first().json);\nif (!ids) { try { ids = okIds($('HTTP - Story Photos').first().json); } catch (e) { ids = null; } }\nreturn [{ json: { plan_id: g.plan_id, need: g.photo_count || 0, have_ids: ids || [], text: (g.rpc || {}).p_text || '' } }];"
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "execute-story-post-photos",
+      "name": "Execute - Story Post Photos",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        5885,
+        3640
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "value": "6cm9YDHH6aOsUPcF",
+          "mode": "id"
+        },
+        "mode": "once",
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
       "id": "http-story-add-version",
       "name": "HTTP - Story Add Version",
       "type": "n8n-nodes-base.httpRequest",
@@ -3189,7 +3226,7 @@
         },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify((() => {\n  const r = { ...$('Code - Story Gen Parse').first().json.rpc };\n  const okIds = (j) => j && j.statusCode >= 200 && j.statusCode < 300 && Array.isArray(j.body) ? j.body : null;\n  const ranked = okIds($('HTTP - Story Photos (ranked)').first().json);\n  let fallback = null;\n  try { fallback = okIds($('HTTP - Story Photos').first().json); } catch (e) { fallback = null; }\n  const ids = ranked || fallback || [];\n  if (ids.length) r.p_media_ids = ids;\n  return r;\n})()) }}",
+        "jsonBody": "={{ JSON.stringify((() => {\n  const r = { ...$('Code - Story Gen Parse').first().json.rpc };\n  const okIds = (j) => j && j.statusCode >= 200 && j.statusCode < 300 && Array.isArray(j.body) ? j.body : null;\n  const ranked = okIds($('HTTP - Story Photos (ranked)').first().json);\n  let fallback = null;\n  try { fallback = okIds($('HTTP - Story Photos').first().json); } catch (e) { fallback = null; }\n  let pp = null;\n  try { pp = $('Execute - Story Post Photos').first().json; } catch (e) { pp = null; }\n  const ids = pp && Array.isArray(pp.media_ids) && pp.media_ids.length ? pp.media_ids : (ranked || fallback || []);\n  if (ids.length) r.p_media_ids = ids;\n  return r;\n})()) }}",
         "options": {
           "response": {
             "response": {
@@ -3217,7 +3254,7 @@
         3900
       ],
       "parameters": {
-        "jsCode": "// Підсумок: пост у апці → Ірі «готово» з кнопкою на пост; ні → відкат + Владу\nconst r = $('Code - Story When').first().json;\nconst prev = $prevNode.name;\nlet planId = null;\ntry { const b = $('HTTP - Insert Story Plan').first().json.body; planId = Array.isArray(b) && b[0] ? b[0].id : null; } catch (e) { planId = null; }\nconst msg = (j) => String((j.body && (j.body.message || j.body.code)) || (j.error && j.error.message) || ('HTTP ' + j.statusCode)).slice(0, 300);\nlet ok = false, note = '';\nif (prev === 'IF - Story Plan Created?') note = 'слот не створився: ' + msg($json);\nelse if (prev === 'IF - Story Generated?') note = $json._error || 'генератор не повернув текст';\nelse { ok = $json.statusCode >= 200 && $json.statusCode < 300; if (!ok) note = 'версія не записалась: ' + msg($json); }\nconst base = r.mini_app_url;\nconst postUrl = planId && base ? base + '/?startapp=post_' + planId : base;\nif (ok) return [{ json: { ok: true, chat_id: r.chat_id, kind: 'button', url: postUrl, button: '👀 Глянути пост',\n  text: 'Готово ✨ ' + (r.story.title ? '«' + r.story.title + '» — пост' : 'Пост з твоєю історією') + ' для Instagram ' + r.when_text + '.\\n\\nГлянь і затверди в апці — дату й час можна змінити там же.' } }];\nreturn [{ json: { ok: false, plan_id: planId, story_id: r.story.id, supabase_url: r.supabase_url,\n  admin_chat_id: r.admin_chat_id, admin_text: '⚠️ Історія «' + String(r.story.transcript_clean || '').slice(0, 60) + '…» → пост на ' + r.date_label + ' не вийшов: ' + note,\n  chat_id: r.chat_id, kind: 'button', url: postUrl, button: 'Відкрити TravelLab',\n  text: planId ? 'Не вийшло написати пост 🙈 Історія стоїть у плані на ' + r.date_label + ' — Влад подивиться.'\n    : 'Не вийшло поставити історію в план 🙈 Вона збережена — натисни кнопку ще раз трохи згодом.' } }];"
+        "jsCode": "// Підсумок: пост у апці → Ірі «готово» з кнопкою на пост; ні → відкат + Владу\nconst r = $('Code - Story When').first().json;\nconst prev = $prevNode.name;\nlet planId = null;\ntry { const b = $('HTTP - Insert Story Plan').first().json.body; planId = Array.isArray(b) && b[0] ? b[0].id : null; } catch (e) { planId = null; }\nconst msg = (j) => String((j.body && (j.body.message || j.body.code)) || (j.error && j.error.message) || ('HTTP ' + j.statusCode)).slice(0, 300);\nlet ok = false, note = '';\nif (prev === 'IF - Story Plan Created?') note = 'слот не створився: ' + msg($json);\nelse if (prev === 'IF - Story Generated?') note = $json._error || 'генератор не повернув текст';\nelse { ok = $json.statusCode >= 200 && $json.statusCode < 300; if (!ok) note = 'версія не записалась: ' + msg($json); }\nconst base = r.mini_app_url;\nconst postUrl = planId && base ? base + '/?startapp=post_' + planId : base;\nlet photoLine = '';\ntry { photoLine = ($('Execute - Story Post Photos').first().json || {}).found_text || ''; } catch (e) { photoLine = ''; }\nif (ok) return [{ json: { ok: true, chat_id: r.chat_id, kind: 'button', url: postUrl, button: '👀 Глянути пост',\n  text: 'Готово ✨ ' + (r.story.title ? '«' + r.story.title + '» — пост' : 'Пост з твоєю історією') + ' для Instagram ' + r.when_text + '.' + (photoLine ? '\\n\\n' + photoLine : '') + '\\n\\nГлянь і затверди в апці — дату й час можна змінити там же.' } }];\nreturn [{ json: { ok: false, plan_id: planId, story_id: r.story.id, supabase_url: r.supabase_url,\n  admin_chat_id: r.admin_chat_id, admin_text: '⚠️ Історія «' + String(r.story.transcript_clean || '').slice(0, 60) + '…» → пост на ' + r.date_label + ' не вийшов: ' + note,\n  chat_id: r.chat_id, kind: 'button', url: postUrl, button: 'Відкрити TravelLab',\n  text: planId ? 'Не вийшло написати пост 🙈 Історія стоїть у плані на ' + r.date_label + ' — Влад подивиться.'\n    : 'Не вийшло поставити історію в план 🙈 Вона збережена — натисни кнопку ще раз трохи згодом.' } }];"
       },
       "executeOnce": true
     },
@@ -4772,7 +4809,7 @@
       "main": [
         [
           {
-            "node": "HTTP - Story Add Version",
+            "node": "Code - Story Photo Input",
             "type": "main",
             "index": 0
           }
@@ -4787,6 +4824,28 @@
       ]
     },
     "HTTP - Story Photos": {
+      "main": [
+        [
+          {
+            "node": "Code - Story Photo Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code - Story Photo Input": {
+      "main": [
+        [
+          {
+            "node": "Execute - Story Post Photos",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Execute - Story Post Photos": {
       "main": [
         [
           {

@@ -1,0 +1,2006 @@
+{
+  "id": "iQJL9LRtJl7G8Xmw",
+  "name": "[TravelLab] Collection Photos (sub) · агент фото для підбірки",
+  "description": null,
+  "active": true,
+  "activeVersionId": "c9b3faa4-ba89-47ce-bbbf-89002aa3b7c8",
+  "createdAt": "2026-12-19T21:31:30.952Z",
+  "updatedAt": "2026-12-20T13:36:30.606Z",
+  "isArchived": false,
+  "versionId": "c9b3faa4-ba89-47ce-bbbf-89002aa3b7c8",
+  "versionCounter": 2,
+  "sourceWorkflowId": null,
+  "triggerCount": 0,
+  "nodes": [
+    {
+      "id": "execute-workflow-trigger",
+      "name": "Execute Workflow Trigger",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "inputSource": "passthrough"
+      }
+    },
+    {
+      "id": "code-job",
+      "name": "Code - Job",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "executeOnce": true,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Один пункт підбірки → що шукаємо\nconst j = $('Execute Workflow Trigger').first().json;\nconst need = Math.max(0, Math.min(5, Number(j.need) || 0));\nconst place = !!j.place;\nconst pixabay = true;\nreturn [{ json: { ...j, need, place, go: need > 0 } }];"
+      }
+    },
+    {
+      "id": "if-go-",
+      "name": "IF - Go?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "if-go-",
+              "leftValue": "={{ $json.go }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "if-place-",
+      "name": "IF - Place?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        660,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "if-place-",
+              "leftValue": "={{ $json.place }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "openai-find-site",
+      "name": "OpenAI - Find Site",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "executeOnce": true,
+      "onError": "continueRegularOutput",
+      "position": [
+        880,
+        200
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/responses",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "openAiApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({\n  model: 'gpt-4.1-mini',\n  tools: [{ type: 'web_search_preview' }],\n  input: ($json.place\n    ? 'Знайди ОФІЦІЙНИЙ сайт для «' + $json.name + '»' + ($json.country ? ' (' + $json.country + ')' : '') + ': якщо це приватний острів чи курорт — сайт самого курорту / його оператора, інакше — офіційна туристична рада країни чи регіону (на кшталт visitmaldives.com). НЕ Booking/TripAdvisor/Expedia/агрегатори/Instagram/Pinterest/Wikipedia. '\n    : 'Знайди ОФІЦІЙНИЙ сайт готелю «' + $json.name + '»' + ($json.country ? ' (' + $json.country + ')' : '') + ' — сайт самого готелю або його бренду, НЕ Booking/TripAdvisor/Expedia/агрегатори/Instagram/Pinterest. ') +\n    'Поверни СТРОГО JSON без тексту навколо: {\"site\": \"https://… головна офіційного сайту або null\", \"pages\": [\"до 3 URL сторінок цього ж сайту з фото: gallery / photos / rooms / villas / dining / spa\"]}. Якщо офіційного сайту не знайшов — {\"site\": null, \"pages\": []}.'\n}) }}",
+        "options": {
+          "timeout": 120000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "credentials": {
+        "openAiApi": {
+          "id": "W0SZsbrcQTP4Dcjx",
+          "name": "n8n_easypanel_p2p_mira"
+        }
+      }
+    },
+    {
+      "id": "code-site-pages",
+      "name": "Code - Site Pages",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "executeOnce": true,
+      "position": [
+        1100,
+        200
+      ],
+      "parameters": {
+        "jsCode": "// Відповідь пошуку → сторінки офіційного сайту (той самий домен), до 3 + головна\nconst r = $input.first().json;\nlet txt = '';\ntry { for (const o of (r.body && r.body.output) || []) for (const c of o.content || []) if (c.type === 'output_text') txt += c.text; } catch (e) {}\nlet p = {};\ntry { const m = txt.match(/\\{[\\s\\S]*\\}/); p = m ? JSON.parse(m[0]) : {}; } catch (e) { p = {}; }\nconst BAD = /booking\\.|tripadvisor|expedia|agoda|hotels\\.com|instagram|facebook|pinterest|kayak|trivago|google\\./i;\n// без глобального URL (пісочниця n8n): хост і абсолютна адреса регулярками\nconst host = (u) => ((String(u || '').match(/^https?:\\/\\/([^/?#]+)/i) || [])[1] || '').replace(/^www\\./i, '').toLowerCase();\nconst absUrl = (u, base) => {\n  u = String(u || '').trim();\n  if (/^https?:\\/\\//i.test(u)) return u;\n  if (u.startsWith('//')) return 'https:' + u;\n  const m = String(base || '').match(/^(https?:\\/\\/[^/?#]+)([^?#]*)/i);\n  if (!m) return null;\n  if (u.startsWith('/')) return m[1] + u;\n  return m[1] + m[2].replace(/[^/]*$/, '') + u;\n};\nconst site = typeof p.site === 'string' && /^https?:\\/\\//.test(p.site) && !BAD.test(p.site) ? p.site : null;\nconst root = site ? host(site).split('.').slice(-2).join('.') : '';\nconst pages = [...new Set([...(Array.isArray(p.pages) ? p.pages : []), site].filter(u => typeof u === 'string' && /^https?:\\/\\//.test(u) && !BAD.test(u) && root && host(u).endsWith(root)))].slice(0, 4);\nconst job = $('Execute Workflow Trigger').first().json;\nif (!pages.length) return [{ json: { skip: true, site: null, note: 'офіційний сайт не знайдено', search_status: r.statusCode } }];\nreturn pages.map(u => ({ json: { url: u, site } }));"
+      }
+    },
+    {
+      "id": "if-pages-",
+      "name": "IF - Pages?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1320,
+        200
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "if-pages-",
+              "leftValue": "={{ !$json.skip }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "http-fetch-page",
+      "name": "HTTP - Fetch Page",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "onError": "continueRegularOutput",
+      "position": [
+        1540,
+        200
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $json.url }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131 Safari/537.36"
+            },
+            {
+              "name": "Accept",
+              "value": "text/html"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 20000,
+          "redirect": {
+            "redirect": {
+              "maxRedirects": 5
+            }
+          },
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "text"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "code-site-cands",
+      "name": "Code - Site Cands",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "executeOnce": false,
+      "position": [
+        1760,
+        200
+      ],
+      "parameters": {
+        "jsCode": "// HTML сторінок → кандидати-фото (великі jpg/webp з того самого сайту); логотипи, іконки, svg, мініатюри — геть\n// без глобального URL (пісочниця n8n): хост і абсолютна адреса регулярками\nconst host = (u) => ((String(u || '').match(/^https?:\\/\\/([^/?#]+)/i) || [])[1] || '').replace(/^www\\./i, '').toLowerCase();\nconst absUrl = (u, base) => {\n  u = String(u || '').trim();\n  if (/^https?:\\/\\//i.test(u)) return u;\n  if (u.startsWith('//')) return 'https:' + u;\n  const m = String(base || '').match(/^(https?:\\/\\/[^/?#]+)([^?#]*)/i);\n  if (!m) return null;\n  if (u.startsWith('/')) return m[1] + u;\n  return m[1] + m[2].replace(/[^/]*$/, '') + u;\n};\nconst pages = $('Code - Site Pages').all().map(i => i.json);\nconst res = $input.all().map(i => i.json);\nconst job = $('Execute Workflow Trigger').first().json;\nconst seen = new Set((job.exclude || []).map(u => String(u).split('?')[0]));\nconst out = [];\nconst BAD = /logo|icon|favicon|sprite|avatar|badge|award|tripadvisor|map|plan|placeholder|blank|pixel|\\.svg|\\.gif|-150x|-300x|thumb|_xs|_sm\\b/i;\nconst add = (u, base, page) => {\n  if (!u) return;\n  u = String(u).trim().replace(/&amp;/g, '&');\n  if (u.startsWith('data:')) return;\n  u = absUrl(u, base); if (!u) return;\n  if (!/^https?:/.test(u) || BAD.test(u) || !/\\.(jpe?g|webp|png)(\\?|$)|\\/image|format=(jpe?g|webp)|imgix|cloudinary|ctfassets/i.test(u)) return;\n  const key = u.split('?')[0];\n  if (seen.has(key) || seen.has(u)) return;\n  seen.add(key);\n  out.push({ url: u, source_url: page, origin: 'hotel_site', credit: null });\n};\nres.forEach((r, i) => {\n  const page = (pages[i] || {}).url;\n  if (!page) return;\n  const html = typeof r.body === 'string' ? r.body : typeof r.data === 'string' ? r.data : '';\n  if (!html) return;\n  for (const m of html.matchAll(/<meta[^>]+(?:property|name)=[\"'](?:og:image|twitter:image)[\"'][^>]*content=[\"']([^\"']+)[\"']/gi)) add(m[1], page, page);\n  for (const m of html.matchAll(/(?:srcset|data-srcset)=[\"']([^\"']+)[\"']/gi)) {\n    const best = m[1].split(',').map(s => s.trim().split(/\\s+/)).map(([u, w]) => ({ u, w: parseInt(w) || 0 })).sort((a, b) => b.w - a.w)[0];\n    if (best && (best.w === 0 || best.w >= 900)) add(best.u, page, page);\n  }\n  for (const m of html.matchAll(/<img[^>]+(?:data-src|data-lazy-src|src)=[\"']([^\"']+)[\"']/gi)) add(m[1], page, page);\n  for (const m of html.matchAll(/background-image:\\s*url\\(['\"]?([^'\")]+)['\"]?\\)/gi)) add(m[1], page, page);\n  // галереї, що вантажить JS: будь-які абсолютні адреси jpg/webp у тексті сторінки (у т.ч. екрановані в JSON https:\\/\\/)\n  for (const m of html.matchAll(/https?:(?:\\\\?\\/){2}[^\"'\\s()<>]+?\\.(?:jpe?g|webp)(?:\\?[^\"'\\s()<>]*)?/gi)) add(m[0].replace(/\\\\\\//g, '/'), page, page);\n});\nconst cands = out.slice(0, 14);\nif (!cands.length) return [{ json: { skip: true, note: 'на сторінках сайту не знайшов великих фото' } }];\nreturn cands.map(c => ({ json: c }));"
+      }
+    },
+    {
+      "id": "openai-place-en",
+      "name": "OpenAI - Place EN",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "executeOnce": true,
+      "onError": "continueRegularOutput",
+      "position": [
+        770,
+        -200
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/responses",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "openAiApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({\n  model: 'gpt-4.1-mini',\n  input: 'Pixabay не розуміє українську. Дай англійську назву цього місця для пошуку стокових travel-фото — ЛИШЕ назва (1–3 слова, напр. «Mauritius», «Sri Lanka», «Zanzibar»), без слів beach/nature/travel: «' + $json.name + '»' + ($json.country && $json.country !== $json.name ? ' (' + $json.country + ')' : '') + '. Поверни СТРОГО JSON: {\"q\": \"english query\"}'\n}) }}",
+        "options": {
+          "timeout": 120000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "credentials": {
+        "openAiApi": {
+          "id": "W0SZsbrcQTP4Dcjx",
+          "name": "n8n_easypanel_p2p_mira"
+        }
+      }
+    },
+    {
+      "id": "code-place-query",
+      "name": "Code - Place Query",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "executeOnce": true,
+      "position": [
+        825,
+        -200
+      ],
+      "parameters": {
+        "jsCode": "// Англійський запит для Pixabay (модель не відповіла → назва + країна як є)\nconst job = $('Execute Workflow Trigger').first().json;\nconst r = $input.first().json;\nlet txt = '';\ntry { for (const o of (r.body && r.body.output) || []) for (const c of o.content || []) if (c.type === 'output_text') txt += c.text; } catch (e) {}\nlet q = '';\ntry { const m = txt.match(/\\{[\\s\\S]*\\}/); q = String((m ? JSON.parse(m[0]) : {}).q || '').trim(); } catch (e) { q = ''; }\nif (!q) q = String(job.name || '') + (job.country && job.country !== job.name ? ' ' + job.country : '') + ' travel';\nreturn [{ json: { ...job, q } }];"
+      }
+    },
+    {
+      "id": "http-pixabay-search",
+      "name": "HTTP - Pixabay Search",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "executeOnce": true,
+      "onError": "continueRegularOutput",
+      "position": [
+        880,
+        -200
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ 'https://pixabay.com/api/?image_type=photo&orientation=vertical&min_width=800&safesearch=true&per_page=40&q=' + encodeURIComponent($json.q) }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpQueryAuth",
+        "options": {
+          "timeout": 20000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "credentials": {
+        "httpQueryAuth": {
+          "id": "QaOnWSBTAHKV8egE",
+          "name": "Pixabay API"
+        }
+      }
+    },
+    {
+      "id": "code-pixabay-cands",
+      "name": "Code - Pixabay Cands",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "executeOnce": true,
+      "position": [
+        1100,
+        -200
+      ],
+      "parameters": {
+        "jsCode": "// Pixabay → кандидати (largeImageURL), автор у credit\nconst r = $input.first().json;\nconst job = $('Execute Workflow Trigger').first().json;\nconst seen = new Set(job.exclude || []);\nconst photos = (r.body && Array.isArray(r.body.hits) ? r.body.hits : []).filter(p => p && p.largeImageURL && !seen.has(p.pageURL));\nif (!photos.length) return [{ json: { skip: true, note: 'Pixabay нічого не дав (' + (r.statusCode || '?') + ')' } }];\nreturn photos.slice(0, 16).map(p => ({ json: { url: p.largeImageURL, source_url: p.pageURL, origin: 'pixabay', credit: p.user ? 'Фото: ' + p.user + ' / Pixabay' : 'Pixabay' } }));"
+      }
+    },
+    {
+      "id": "if-candidates-",
+      "name": "IF - Candidates?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1980,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "if-candidates-",
+              "leftValue": "={{ !$json.skip }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "http-download",
+      "name": "HTTP - Download",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "onError": "continueRegularOutput",
+      "position": [
+        2200,
+        0
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $json.url }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131 Safari/537.36"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 30000,
+          "response": {
+            "response": {
+              "responseFormat": "file",
+              "outputPropertyName": "data"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "code-valid-photos",
+      "name": "Code - Valid Photos",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "executeOnce": false,
+      "position": [
+        2420,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Скачані кандидати → лише справжні фото 60 КБ … 12 МБ\nconst c = $('IF - Candidates?').all().map(i => i.json);\nconst out = [];\n$input.all().forEach((it, i) => {\n  const b = it.binary && it.binary.data;\n  const meta = c[i] || {};\n  if (!b || !meta.url) return;\n  const mime = String(b.mimeType || '');\n  const size = Number(b.fileSize ? String(b.fileSize).replace(/[^\\d.]/g, '') * (/mb/i.test(String(b.fileSize)) ? 1048576 : /kb/i.test(String(b.fileSize)) ? 1024 : 1) : 0);\n  if (!/^image\\/(jpeg|jpg|webp|png)/i.test(mime)) return;\n  if (size && (size < 60 * 1024 || size > 12 * 1048576)) return;\n  out.push({ json: { ...meta, mime, idx: i }, binary: { data: b } });\n});\nif (!out.length) return [{ json: { skip: true, note: 'жоден кандидат не віддав фото' } }];\nreturn out.slice(0, 16);"
+      }
+    },
+    {
+      "id": "if-valid-",
+      "name": "IF - Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2640,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "if-valid-",
+              "leftValue": "={{ !$json.skip }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "openai-pick-photos",
+      "name": "OpenAI - Pick Photos",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "executeOnce": true,
+      "onError": "continueRegularOutput",
+      "position": [
+        2860,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/responses",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "openAiApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify((() => {\n  const job = $('Execute Workflow Trigger').first().json;\n  const c = $input.all().map(i => i.json);\n  const what = job.place ? 'напрямок / місце «' + job.name + '»' : 'готель «' + job.name + '»';\n  const content = [{ type: 'input_text', text: 'Це кандидати у фото для Instagram-підбірки luxury travel-агенції, пункт — ' + what + (job.country ? ' (' + job.country + ')' : '') + '. ' +\n    'Обери до ' + job.need + ' НАЙКРАЩИХ і РІЗНИХ кадрів (номер/вілла, басейн чи пляж, вид, ресторан чи деталь інтерʼєру). НЕ бери: логотипи, текст чи банери, карти, плани, колажі, кадри з людьми на передньому плані (персонал, гості, обличчя — краще кадр без людей), розмиті, дублікати, кадри явно не з цього місця. ' +\n    'Нумерація фото з 0 у порядку надсилання. Поверни СТРОГО JSON: {\"pick\": [{\"i\": 0, \"scene\": \"room|pool|beach|view|dining|spa|exterior|detail|nature\"}]}. Якщо жодне не підходить — {\"pick\": []}.' }];\n  c.forEach(x => content.push({ type: 'input_image', image_url: x.url, detail: 'low' }));\n  return { model: 'gpt-4.1-mini', input: [{ role: 'user', content }] };\n})()) }}",
+        "options": {
+          "timeout": 120000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "credentials": {
+        "openAiApi": {
+          "id": "W0SZsbrcQTP4Dcjx",
+          "name": "n8n_easypanel_p2p_mira"
+        }
+      }
+    },
+    {
+      "id": "code-pick-photos",
+      "name": "Code - Pick Photos",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "executeOnce": true,
+      "position": [
+        3080,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Вибір моделі → до need фото з бінарником; модель не відповіла → перші need за порядком (сторінка/Pixabay уже відсортовані)\nconst job = $('Execute Workflow Trigger').first().json;\nconst v = $input.first().json;\nconst cands = $('Code - Valid Photos').all();\nlet txt = '';\ntry { for (const o of (v.body && v.body.output) || []) for (const c of o.content || []) if (c.type === 'output_text') txt += c.text; } catch (e) {}\nlet pick = null;\ntry { const m = txt.match(/\\{[\\s\\S]*\\}/); pick = m ? JSON.parse(m[0]).pick : null; } catch (e) { pick = null; }\nlet chosen = Array.isArray(pick) ? pick.filter(p => p && Number.isInteger(p.i) && cands[p.i]).slice(0, job.need) : null;\nconst vision = !!chosen;\nif (!chosen) chosen = cands.slice(0, job.need).map((_, i) => ({ i, scene: null }));\nconst h = (s) => { let x = 2166136261; for (const ch of String(s)) { x ^= ch.codePointAt(0); x = Math.imul(x, 16777619) >>> 0; } return x.toString(16).padStart(8, '0'); };\nconst slug = String(job.name || 'item').toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'item';\nif (!chosen.length) return [{ json: { skip: true, note: 'модель не обрала жодного фото', vision } }];\nreturn chosen.map(p => {\n  const c = cands[p.i];\n  const ext = /webp/i.test(c.json.mime) ? 'webp' : /png/i.test(c.json.mime) ? 'png' : 'jpg';\n  const id = h(c.json.url) + h(job.name);\n  return { json: { ...c.json, scene: p.scene, vision, media_id: 'FND-' + id.slice(0, 12), path: 'found/' + slug + '/' + id.slice(0, 12) + '.' + ext }, binary: c.binary };\n});"
+      }
+    },
+    {
+      "id": "if-picked-",
+      "name": "IF - Picked?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3300,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "if-picked-",
+              "leftValue": "={{ !$json.skip }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "http-upload",
+      "name": "HTTP - Upload",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "onError": "continueRegularOutput",
+      "position": [
+        3520,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Execute Workflow Trigger').first().json.supabase_url }}/storage/v1/object/post-media/{{ $json.path }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "supabaseApi",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-upsert",
+              "value": "true"
+            },
+            {
+              "name": "Content-Type",
+              "value": "={{ $json.mime }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "binaryData",
+        "inputDataFieldName": "data",
+        "options": {
+          "timeout": 60000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "credentials": {
+        "supabaseApi": {
+          "id": "oj5JHcgmtpi0FPHx",
+          "name": "Travel Lab Test"
+        }
+      }
+    },
+    {
+      "id": "code-media-rows",
+      "name": "Code - Media Rows",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "executeOnce": false,
+      "position": [
+        3740,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Завантажені файли → рядки media (FND-…, hotel_id NULL, destination = назва пункту)\nconst job = $('Execute Workflow Trigger').first().json;\nconst items = $('Code - Pick Photos').all().map(i => i.json);\nconst up = $input.all().map(i => i.json);\nconst now = new Date().toISOString();\n// без глобального URL (пісочниця n8n): хост і абсолютна адреса регулярками\nconst host = (u) => ((String(u || '').match(/^https?:\\/\\/([^/?#]+)/i) || [])[1] || '').replace(/^www\\./i, '').toLowerCase();\nconst absUrl = (u, base) => {\n  u = String(u || '').trim();\n  if (/^https?:\\/\\//i.test(u)) return u;\n  if (u.startsWith('//')) return 'https:' + u;\n  const m = String(base || '').match(/^(https?:\\/\\/[^/?#]+)([^?#]*)/i);\n  if (!m) return null;\n  if (u.startsWith('/')) return m[1] + u;\n  return m[1] + m[2].replace(/[^/]*$/, '') + u;\n};\nconst rows = [];\nitems.forEach((x, i) => {\n  const r = up[i] || {};\n  if (!(r.statusCode >= 200 && r.statusCode < 300)) return;\n  // media_source_check: лише ira_personal | hotel_presskit (ERR-050) — знайдене агентом = hotel_presskit, звідки саме — у description\n  rows.push({ media_id: x.media_id, hotel_id: null, type: 'photo', source: 'hotel_presskit', quality: 'agent_found', storage_path: x.path, synced_at: now,\n    destination: String(job.name).slice(0, 120), usage_count: 0, tags: x.scene ? [x.scene] : [],\n    description: ((x.origin === 'pixabay' ? (x.credit || 'Pixabay') : 'Сайт готелю ' + host(x.source_url)) + ' · знайдено агентом для підбірки · ' + (x.origin === 'pixabay' ? x.source_url || x.url : x.url)).slice(0, 400) });\n});\nreturn [{ json: { rows, failed: items.length - rows.length } }];"
+      }
+    },
+    {
+      "id": "http-insert-media",
+      "name": "HTTP - Insert Media",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "executeOnce": true,
+      "onError": "continueRegularOutput",
+      "position": [
+        3960,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Execute Workflow Trigger').first().json.supabase_url }}/rest/v1/media?on_conflict=media_id",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "supabaseApi",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "Prefer",
+              "value": "resolution=merge-duplicates,return=representation"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.rows) }}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "credentials": {
+        "supabaseApi": {
+          "id": "oj5JHcgmtpi0FPHx",
+          "name": "Travel Lab Test"
+        }
+      }
+    },
+    {
+      "id": "code-photos-out",
+      "name": "Code - Photos Out",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "executeOnce": true,
+      "position": [
+        4180,
+        100
+      ],
+      "parameters": {
+        "jsCode": "// Підсумок агента для Collection Build\nconst job = $('Execute Workflow Trigger').first().json;\nlet added = [];\ntry { const r = $('HTTP - Insert Media').first().json; if (r.statusCode >= 200 && r.statusCode < 300 && Array.isArray(r.body)) added = r.body.map(x => x.media_id); } catch (e) {}\nlet note = '';\nfor (const n of ['Code - Job', 'Code - Site Pages', 'Code - Site Cands', 'Code - Pixabay Cands', 'Code - Place Query', 'Code - Valid Photos', 'Code - Pick Photos']) {\n  try { const j = $(n).first().json; if (j && j.skip) { note = j.note || ''; break; } } catch (e) {}\n}\nreturn [{ json: { key: job.key, name: job.name, need: job.need, added, note: added.length ? '' : (note || 'нічого не знайшов') } }];"
+      }
+    }
+  ],
+  "connections": {
+    "Execute Workflow Trigger": {
+      "main": [
+        [
+          {
+            "node": "Code - Job",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code - Job": {
+      "main": [
+        [
+          {
+            "node": "IF - Go?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF - Go?": {
+      "main": [
+        [
+          {
+            "node": "IF - Place?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Code - Photos Out",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF - Place?": {
+      "main": [
+        [
+          {
+            "node": "OpenAI - Place EN",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "OpenAI - Find Site",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI - Place EN": {
+      "main": [
+        [
+          {
+            "node": "Code - Place Query",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code - Place Query": {
+      "main": [
+        [
+          {
+            "node": "HTTP - Pixabay Search",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP - Pixabay Search": {
+      "main": [
+        [
+          {
+            "node": "Code - Pixabay Cands",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code - Pixabay Cands": {
+      "main": [
+        [
+          {
+            "node": "IF - Candidates?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI - Find Site": {
+      "main": [
+        [
+          {
+            "node": "Code - Site Pages",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code - Site Pages": {
+      "main": [
+        [
+          {
+            "node": "IF - Pages?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF - Pages?": {
+      "main": [
+        [
+          {
+            "node": "HTTP - Fetch Page",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Code - Photos Out",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP - Fetch Page": {
+      "main": [
+        [
+          {
+            "node": "Code - Site Cands",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code - Site Cands": {
+      "main": [
+        [
+          {
+            "node": "IF - Candidates?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF - Candidates?": {
+      "main": [
+        [
+          {
+            "node": "HTTP - Download",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Code - Photos Out",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP - Download": {
+      "main": [
+        [
+          {
+            "node": "Code - Valid Photos",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code - Valid Photos": {
+      "main": [
+        [
+          {
+            "node": "IF - Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF - Valid?": {
+      "main": [
+        [
+          {
+            "node": "OpenAI - Pick Photos",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Code - Photos Out",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI - Pick Photos": {
+      "main": [
+        [
+          {
+            "node": "Code - Pick Photos",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code - Pick Photos": {
+      "main": [
+        [
+          {
+            "node": "IF - Picked?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF - Picked?": {
+      "main": [
+        [
+          {
+            "node": "HTTP - Upload",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Code - Photos Out",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP - Upload": {
+      "main": [
+        [
+          {
+            "node": "Code - Media Rows",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code - Media Rows": {
+      "main": [
+        [
+          {
+            "node": "HTTP - Insert Media",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP - Insert Media": {
+      "main": [
+        [
+          {
+            "node": "Code - Photos Out",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "nodeGroups": [],
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "pinData": null,
+  "meta": null,
+  "tags": [],
+  "shared": [
+    {
+      "role": "workflow:owner",
+      "workflowId": "iQJL9LRtJl7G8Xmw",
+      "projectId": "OR4JH1gQ2bFHGBWF",
+      "project": {
+        "id": "OR4JH1gQ2bFHGBWF",
+        "name": "Vlad Klevtsov <v.clevtsov@gmail.com>",
+        "type": "personal",
+        "icon": null,
+        "description": null,
+        "customTelemetryTags": [],
+        "creatorId": "07fa6c8e-d08f-4fe1-8eb7-e814e59e126f",
+        "createdAt": "2026-02-06T20:53:39.135Z",
+        "updatedAt": "2026-02-06T20:56:26.686Z"
+      },
+      "createdAt": "2026-12-19T21:31:30.977Z",
+      "updatedAt": "2026-12-19T21:31:30.977Z"
+    }
+  ],
+  "activeVersion": {
+    "versionId": "c9b3faa4-ba89-47ce-bbbf-89002aa3b7c8",
+    "workflowId": "iQJL9LRtJl7G8Xmw",
+    "nodes": [
+      {
+        "id": "execute-workflow-trigger",
+        "name": "Execute Workflow Trigger",
+        "type": "n8n-nodes-base.executeWorkflowTrigger",
+        "typeVersion": 1.1,
+        "position": [
+          0,
+          0
+        ],
+        "parameters": {
+          "inputSource": "passthrough"
+        }
+      },
+      {
+        "id": "code-job",
+        "name": "Code - Job",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "executeOnce": true,
+        "position": [
+          220,
+          0
+        ],
+        "parameters": {
+          "jsCode": "// Один пункт підбірки → що шукаємо\nconst j = $('Execute Workflow Trigger').first().json;\nconst need = Math.max(0, Math.min(5, Number(j.need) || 0));\nconst place = !!j.place;\nconst pixabay = true;\nreturn [{ json: { ...j, need, place, go: need > 0 } }];"
+        }
+      },
+      {
+        "id": "if-go-",
+        "name": "IF - Go?",
+        "type": "n8n-nodes-base.if",
+        "typeVersion": 2.2,
+        "position": [
+          440,
+          0
+        ],
+        "parameters": {
+          "conditions": {
+            "options": {
+              "caseSensitive": true,
+              "leftValue": "",
+              "typeValidation": "loose",
+              "version": 2
+            },
+            "combinator": "and",
+            "conditions": [
+              {
+                "id": "if-go-",
+                "leftValue": "={{ $json.go }}",
+                "rightValue": true,
+                "operator": {
+                  "type": "boolean",
+                  "operation": "true",
+                  "singleValue": true
+                }
+              }
+            ]
+          },
+          "options": {}
+        }
+      },
+      {
+        "id": "if-place-",
+        "name": "IF - Place?",
+        "type": "n8n-nodes-base.if",
+        "typeVersion": 2.2,
+        "position": [
+          660,
+          0
+        ],
+        "parameters": {
+          "conditions": {
+            "options": {
+              "caseSensitive": true,
+              "leftValue": "",
+              "typeValidation": "loose",
+              "version": 2
+            },
+            "combinator": "and",
+            "conditions": [
+              {
+                "id": "if-place-",
+                "leftValue": "={{ $json.place }}",
+                "rightValue": true,
+                "operator": {
+                  "type": "boolean",
+                  "operation": "true",
+                  "singleValue": true
+                }
+              }
+            ]
+          },
+          "options": {}
+        }
+      },
+      {
+        "id": "openai-find-site",
+        "name": "OpenAI - Find Site",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.2,
+        "executeOnce": true,
+        "onError": "continueRegularOutput",
+        "position": [
+          880,
+          200
+        ],
+        "parameters": {
+          "method": "POST",
+          "url": "https://api.openai.com/v1/responses",
+          "authentication": "predefinedCredentialType",
+          "nodeCredentialType": "openAiApi",
+          "sendBody": true,
+          "specifyBody": "json",
+          "jsonBody": "={{ JSON.stringify({\n  model: 'gpt-4.1-mini',\n  tools: [{ type: 'web_search_preview' }],\n  input: ($json.place\n    ? 'Знайди ОФІЦІЙНИЙ сайт для «' + $json.name + '»' + ($json.country ? ' (' + $json.country + ')' : '') + ': якщо це приватний острів чи курорт — сайт самого курорту / його оператора, інакше — офіційна туристична рада країни чи регіону (на кшталт visitmaldives.com). НЕ Booking/TripAdvisor/Expedia/агрегатори/Instagram/Pinterest/Wikipedia. '\n    : 'Знайди ОФІЦІЙНИЙ сайт готелю «' + $json.name + '»' + ($json.country ? ' (' + $json.country + ')' : '') + ' — сайт самого готелю або його бренду, НЕ Booking/TripAdvisor/Expedia/агрегатори/Instagram/Pinterest. ') +\n    'Поверни СТРОГО JSON без тексту навколо: {\"site\": \"https://… головна офіційного сайту або null\", \"pages\": [\"до 3 URL сторінок цього ж сайту з фото: gallery / photos / rooms / villas / dining / spa\"]}. Якщо офіційного сайту не знайшов — {\"site\": null, \"pages\": []}.'\n}) }}",
+          "options": {
+            "timeout": 120000,
+            "response": {
+              "response": {
+                "fullResponse": true,
+                "neverError": true
+              }
+            }
+          }
+        },
+        "credentials": {
+          "openAiApi": {
+            "id": "W0SZsbrcQTP4Dcjx",
+            "name": "n8n_easypanel_p2p_mira"
+          }
+        }
+      },
+      {
+        "id": "code-site-pages",
+        "name": "Code - Site Pages",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "executeOnce": true,
+        "position": [
+          1100,
+          200
+        ],
+        "parameters": {
+          "jsCode": "// Відповідь пошуку → сторінки офіційного сайту (той самий домен), до 3 + головна\nconst r = $input.first().json;\nlet txt = '';\ntry { for (const o of (r.body && r.body.output) || []) for (const c of o.content || []) if (c.type === 'output_text') txt += c.text; } catch (e) {}\nlet p = {};\ntry { const m = txt.match(/\\{[\\s\\S]*\\}/); p = m ? JSON.parse(m[0]) : {}; } catch (e) { p = {}; }\nconst BAD = /booking\\.|tripadvisor|expedia|agoda|hotels\\.com|instagram|facebook|pinterest|kayak|trivago|google\\./i;\n// без глобального URL (пісочниця n8n): хост і абсолютна адреса регулярками\nconst host = (u) => ((String(u || '').match(/^https?:\\/\\/([^/?#]+)/i) || [])[1] || '').replace(/^www\\./i, '').toLowerCase();\nconst absUrl = (u, base) => {\n  u = String(u || '').trim();\n  if (/^https?:\\/\\//i.test(u)) return u;\n  if (u.startsWith('//')) return 'https:' + u;\n  const m = String(base || '').match(/^(https?:\\/\\/[^/?#]+)([^?#]*)/i);\n  if (!m) return null;\n  if (u.startsWith('/')) return m[1] + u;\n  return m[1] + m[2].replace(/[^/]*$/, '') + u;\n};\nconst site = typeof p.site === 'string' && /^https?:\\/\\//.test(p.site) && !BAD.test(p.site) ? p.site : null;\nconst root = site ? host(site).split('.').slice(-2).join('.') : '';\nconst pages = [...new Set([...(Array.isArray(p.pages) ? p.pages : []), site].filter(u => typeof u === 'string' && /^https?:\\/\\//.test(u) && !BAD.test(u) && root && host(u).endsWith(root)))].slice(0, 4);\nconst job = $('Execute Workflow Trigger').first().json;\nif (!pages.length) return [{ json: { skip: true, site: null, note: 'офіційний сайт не знайдено', search_status: r.statusCode } }];\nreturn pages.map(u => ({ json: { url: u, site } }));"
+        }
+      },
+      {
+        "id": "if-pages-",
+        "name": "IF - Pages?",
+        "type": "n8n-nodes-base.if",
+        "typeVersion": 2.2,
+        "position": [
+          1320,
+          200
+        ],
+        "parameters": {
+          "conditions": {
+            "options": {
+              "caseSensitive": true,
+              "leftValue": "",
+              "typeValidation": "loose",
+              "version": 2
+            },
+            "combinator": "and",
+            "conditions": [
+              {
+                "id": "if-pages-",
+                "leftValue": "={{ !$json.skip }}",
+                "rightValue": true,
+                "operator": {
+                  "type": "boolean",
+                  "operation": "true",
+                  "singleValue": true
+                }
+              }
+            ]
+          },
+          "options": {}
+        }
+      },
+      {
+        "id": "http-fetch-page",
+        "name": "HTTP - Fetch Page",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.2,
+        "onError": "continueRegularOutput",
+        "position": [
+          1540,
+          200
+        ],
+        "parameters": {
+          "method": "GET",
+          "url": "={{ $json.url }}",
+          "sendHeaders": true,
+          "headerParameters": {
+            "parameters": [
+              {
+                "name": "User-Agent",
+                "value": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131 Safari/537.36"
+              },
+              {
+                "name": "Accept",
+                "value": "text/html"
+              }
+            ]
+          },
+          "options": {
+            "timeout": 20000,
+            "redirect": {
+              "redirect": {
+                "maxRedirects": 5
+              }
+            },
+            "response": {
+              "response": {
+                "fullResponse": true,
+                "neverError": true,
+                "responseFormat": "text"
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": "code-site-cands",
+        "name": "Code - Site Cands",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "executeOnce": false,
+        "position": [
+          1760,
+          200
+        ],
+        "parameters": {
+          "jsCode": "// HTML сторінок → кандидати-фото (великі jpg/webp з того самого сайту); логотипи, іконки, svg, мініатюри — геть\n// без глобального URL (пісочниця n8n): хост і абсолютна адреса регулярками\nconst host = (u) => ((String(u || '').match(/^https?:\\/\\/([^/?#]+)/i) || [])[1] || '').replace(/^www\\./i, '').toLowerCase();\nconst absUrl = (u, base) => {\n  u = String(u || '').trim();\n  if (/^https?:\\/\\//i.test(u)) return u;\n  if (u.startsWith('//')) return 'https:' + u;\n  const m = String(base || '').match(/^(https?:\\/\\/[^/?#]+)([^?#]*)/i);\n  if (!m) return null;\n  if (u.startsWith('/')) return m[1] + u;\n  return m[1] + m[2].replace(/[^/]*$/, '') + u;\n};\nconst pages = $('Code - Site Pages').all().map(i => i.json);\nconst res = $input.all().map(i => i.json);\nconst job = $('Execute Workflow Trigger').first().json;\nconst seen = new Set((job.exclude || []).map(u => String(u).split('?')[0]));\nconst out = [];\nconst BAD = /logo|icon|favicon|sprite|avatar|badge|award|tripadvisor|map|plan|placeholder|blank|pixel|\\.svg|\\.gif|-150x|-300x|thumb|_xs|_sm\\b/i;\nconst add = (u, base, page) => {\n  if (!u) return;\n  u = String(u).trim().replace(/&amp;/g, '&');\n  if (u.startsWith('data:')) return;\n  u = absUrl(u, base); if (!u) return;\n  if (!/^https?:/.test(u) || BAD.test(u) || !/\\.(jpe?g|webp|png)(\\?|$)|\\/image|format=(jpe?g|webp)|imgix|cloudinary|ctfassets/i.test(u)) return;\n  const key = u.split('?')[0];\n  if (seen.has(key) || seen.has(u)) return;\n  seen.add(key);\n  out.push({ url: u, source_url: page, origin: 'hotel_site', credit: null });\n};\nres.forEach((r, i) => {\n  const page = (pages[i] || {}).url;\n  if (!page) return;\n  const html = typeof r.body === 'string' ? r.body : typeof r.data === 'string' ? r.data : '';\n  if (!html) return;\n  for (const m of html.matchAll(/<meta[^>]+(?:property|name)=[\"'](?:og:image|twitter:image)[\"'][^>]*content=[\"']([^\"']+)[\"']/gi)) add(m[1], page, page);\n  for (const m of html.matchAll(/(?:srcset|data-srcset)=[\"']([^\"']+)[\"']/gi)) {\n    const best = m[1].split(',').map(s => s.trim().split(/\\s+/)).map(([u, w]) => ({ u, w: parseInt(w) || 0 })).sort((a, b) => b.w - a.w)[0];\n    if (best && (best.w === 0 || best.w >= 900)) add(best.u, page, page);\n  }\n  for (const m of html.matchAll(/<img[^>]+(?:data-src|data-lazy-src|src)=[\"']([^\"']+)[\"']/gi)) add(m[1], page, page);\n  for (const m of html.matchAll(/background-image:\\s*url\\(['\"]?([^'\")]+)['\"]?\\)/gi)) add(m[1], page, page);\n  // галереї, що вантажить JS: будь-які абсолютні адреси jpg/webp у тексті сторінки (у т.ч. екрановані в JSON https:\\/\\/)\n  for (const m of html.matchAll(/https?:(?:\\\\?\\/){2}[^\"'\\s()<>]+?\\.(?:jpe?g|webp)(?:\\?[^\"'\\s()<>]*)?/gi)) add(m[0].replace(/\\\\\\//g, '/'), page, page);\n});\nconst cands = out.slice(0, 14);\nif (!cands.length) return [{ json: { skip: true, note: 'на сторінках сайту не знайшов великих фото' } }];\nreturn cands.map(c => ({ json: c }));"
+        }
+      },
+      {
+        "id": "openai-place-en",
+        "name": "OpenAI - Place EN",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.2,
+        "executeOnce": true,
+        "onError": "continueRegularOutput",
+        "position": [
+          770,
+          -200
+        ],
+        "parameters": {
+          "method": "POST",
+          "url": "https://api.openai.com/v1/responses",
+          "authentication": "predefinedCredentialType",
+          "nodeCredentialType": "openAiApi",
+          "sendBody": true,
+          "specifyBody": "json",
+          "jsonBody": "={{ JSON.stringify({\n  model: 'gpt-4.1-mini',\n  input: 'Pixabay не розуміє українську. Дай англійську назву цього місця для пошуку стокових travel-фото — ЛИШЕ назва (1–3 слова, напр. «Mauritius», «Sri Lanka», «Zanzibar»), без слів beach/nature/travel: «' + $json.name + '»' + ($json.country && $json.country !== $json.name ? ' (' + $json.country + ')' : '') + '. Поверни СТРОГО JSON: {\"q\": \"english query\"}'\n}) }}",
+          "options": {
+            "timeout": 120000,
+            "response": {
+              "response": {
+                "fullResponse": true,
+                "neverError": true
+              }
+            }
+          }
+        },
+        "credentials": {
+          "openAiApi": {
+            "id": "W0SZsbrcQTP4Dcjx",
+            "name": "n8n_easypanel_p2p_mira"
+          }
+        }
+      },
+      {
+        "id": "code-place-query",
+        "name": "Code - Place Query",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "executeOnce": true,
+        "position": [
+          825,
+          -200
+        ],
+        "parameters": {
+          "jsCode": "// Англійський запит для Pixabay (модель не відповіла → назва + країна як є)\nconst job = $('Execute Workflow Trigger').first().json;\nconst r = $input.first().json;\nlet txt = '';\ntry { for (const o of (r.body && r.body.output) || []) for (const c of o.content || []) if (c.type === 'output_text') txt += c.text; } catch (e) {}\nlet q = '';\ntry { const m = txt.match(/\\{[\\s\\S]*\\}/); q = String((m ? JSON.parse(m[0]) : {}).q || '').trim(); } catch (e) { q = ''; }\nif (!q) q = String(job.name || '') + (job.country && job.country !== job.name ? ' ' + job.country : '') + ' travel';\nreturn [{ json: { ...job, q } }];"
+        }
+      },
+      {
+        "id": "http-pixabay-search",
+        "name": "HTTP - Pixabay Search",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.2,
+        "executeOnce": true,
+        "onError": "continueRegularOutput",
+        "position": [
+          880,
+          -200
+        ],
+        "parameters": {
+          "method": "GET",
+          "url": "={{ 'https://pixabay.com/api/?image_type=photo&orientation=vertical&min_width=800&safesearch=true&per_page=40&q=' + encodeURIComponent($json.q) }}",
+          "authentication": "genericCredentialType",
+          "genericAuthType": "httpQueryAuth",
+          "options": {
+            "timeout": 20000,
+            "response": {
+              "response": {
+                "fullResponse": true,
+                "neverError": true
+              }
+            }
+          }
+        },
+        "credentials": {
+          "httpQueryAuth": {
+            "id": "QaOnWSBTAHKV8egE",
+            "name": "Pixabay API"
+          }
+        }
+      },
+      {
+        "id": "code-pixabay-cands",
+        "name": "Code - Pixabay Cands",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "executeOnce": true,
+        "position": [
+          1100,
+          -200
+        ],
+        "parameters": {
+          "jsCode": "// Pixabay → кандидати (largeImageURL), автор у credit\nconst r = $input.first().json;\nconst job = $('Execute Workflow Trigger').first().json;\nconst seen = new Set(job.exclude || []);\nconst photos = (r.body && Array.isArray(r.body.hits) ? r.body.hits : []).filter(p => p && p.largeImageURL && !seen.has(p.pageURL));\nif (!photos.length) return [{ json: { skip: true, note: 'Pixabay нічого не дав (' + (r.statusCode || '?') + ')' } }];\nreturn photos.slice(0, 16).map(p => ({ json: { url: p.largeImageURL, source_url: p.pageURL, origin: 'pixabay', credit: p.user ? 'Фото: ' + p.user + ' / Pixabay' : 'Pixabay' } }));"
+        }
+      },
+      {
+        "id": "if-candidates-",
+        "name": "IF - Candidates?",
+        "type": "n8n-nodes-base.if",
+        "typeVersion": 2.2,
+        "position": [
+          1980,
+          0
+        ],
+        "parameters": {
+          "conditions": {
+            "options": {
+              "caseSensitive": true,
+              "leftValue": "",
+              "typeValidation": "loose",
+              "version": 2
+            },
+            "combinator": "and",
+            "conditions": [
+              {
+                "id": "if-candidates-",
+                "leftValue": "={{ !$json.skip }}",
+                "rightValue": true,
+                "operator": {
+                  "type": "boolean",
+                  "operation": "true",
+                  "singleValue": true
+                }
+              }
+            ]
+          },
+          "options": {}
+        }
+      },
+      {
+        "id": "http-download",
+        "name": "HTTP - Download",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.2,
+        "onError": "continueRegularOutput",
+        "position": [
+          2200,
+          0
+        ],
+        "parameters": {
+          "method": "GET",
+          "url": "={{ $json.url }}",
+          "sendHeaders": true,
+          "headerParameters": {
+            "parameters": [
+              {
+                "name": "User-Agent",
+                "value": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131 Safari/537.36"
+              }
+            ]
+          },
+          "options": {
+            "timeout": 30000,
+            "response": {
+              "response": {
+                "responseFormat": "file",
+                "outputPropertyName": "data"
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": "code-valid-photos",
+        "name": "Code - Valid Photos",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "executeOnce": false,
+        "position": [
+          2420,
+          0
+        ],
+        "parameters": {
+          "jsCode": "// Скачані кандидати → лише справжні фото 60 КБ … 12 МБ\nconst c = $('IF - Candidates?').all().map(i => i.json);\nconst out = [];\n$input.all().forEach((it, i) => {\n  const b = it.binary && it.binary.data;\n  const meta = c[i] || {};\n  if (!b || !meta.url) return;\n  const mime = String(b.mimeType || '');\n  const size = Number(b.fileSize ? String(b.fileSize).replace(/[^\\d.]/g, '') * (/mb/i.test(String(b.fileSize)) ? 1048576 : /kb/i.test(String(b.fileSize)) ? 1024 : 1) : 0);\n  if (!/^image\\/(jpeg|jpg|webp|png)/i.test(mime)) return;\n  if (size && (size < 60 * 1024 || size > 12 * 1048576)) return;\n  out.push({ json: { ...meta, mime, idx: i }, binary: { data: b } });\n});\nif (!out.length) return [{ json: { skip: true, note: 'жоден кандидат не віддав фото' } }];\nreturn out.slice(0, 16);"
+        }
+      },
+      {
+        "id": "if-valid-",
+        "name": "IF - Valid?",
+        "type": "n8n-nodes-base.if",
+        "typeVersion": 2.2,
+        "position": [
+          2640,
+          0
+        ],
+        "parameters": {
+          "conditions": {
+            "options": {
+              "caseSensitive": true,
+              "leftValue": "",
+              "typeValidation": "loose",
+              "version": 2
+            },
+            "combinator": "and",
+            "conditions": [
+              {
+                "id": "if-valid-",
+                "leftValue": "={{ !$json.skip }}",
+                "rightValue": true,
+                "operator": {
+                  "type": "boolean",
+                  "operation": "true",
+                  "singleValue": true
+                }
+              }
+            ]
+          },
+          "options": {}
+        }
+      },
+      {
+        "id": "openai-pick-photos",
+        "name": "OpenAI - Pick Photos",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.2,
+        "executeOnce": true,
+        "onError": "continueRegularOutput",
+        "position": [
+          2860,
+          0
+        ],
+        "parameters": {
+          "method": "POST",
+          "url": "https://api.openai.com/v1/responses",
+          "authentication": "predefinedCredentialType",
+          "nodeCredentialType": "openAiApi",
+          "sendBody": true,
+          "specifyBody": "json",
+          "jsonBody": "={{ JSON.stringify((() => {\n  const job = $('Execute Workflow Trigger').first().json;\n  const c = $input.all().map(i => i.json);\n  const what = job.place ? 'напрямок / місце «' + job.name + '»' : 'готель «' + job.name + '»';\n  const content = [{ type: 'input_text', text: 'Це кандидати у фото для Instagram-підбірки luxury travel-агенції, пункт — ' + what + (job.country ? ' (' + job.country + ')' : '') + '. ' +\n    'Обери до ' + job.need + ' НАЙКРАЩИХ і РІЗНИХ кадрів (номер/вілла, басейн чи пляж, вид, ресторан чи деталь інтерʼєру). НЕ бери: логотипи, текст чи банери, карти, плани, колажі, кадри з людьми на передньому плані (персонал, гості, обличчя — краще кадр без людей), розмиті, дублікати, кадри явно не з цього місця. ' +\n    'Нумерація фото з 0 у порядку надсилання. Поверни СТРОГО JSON: {\"pick\": [{\"i\": 0, \"scene\": \"room|pool|beach|view|dining|spa|exterior|detail|nature\"}]}. Якщо жодне не підходить — {\"pick\": []}.' }];\n  c.forEach(x => content.push({ type: 'input_image', image_url: x.url, detail: 'low' }));\n  return { model: 'gpt-4.1-mini', input: [{ role: 'user', content }] };\n})()) }}",
+          "options": {
+            "timeout": 120000,
+            "response": {
+              "response": {
+                "fullResponse": true,
+                "neverError": true
+              }
+            }
+          }
+        },
+        "credentials": {
+          "openAiApi": {
+            "id": "W0SZsbrcQTP4Dcjx",
+            "name": "n8n_easypanel_p2p_mira"
+          }
+        }
+      },
+      {
+        "id": "code-pick-photos",
+        "name": "Code - Pick Photos",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "executeOnce": true,
+        "position": [
+          3080,
+          0
+        ],
+        "parameters": {
+          "jsCode": "// Вибір моделі → до need фото з бінарником; модель не відповіла → перші need за порядком (сторінка/Pixabay уже відсортовані)\nconst job = $('Execute Workflow Trigger').first().json;\nconst v = $input.first().json;\nconst cands = $('Code - Valid Photos').all();\nlet txt = '';\ntry { for (const o of (v.body && v.body.output) || []) for (const c of o.content || []) if (c.type === 'output_text') txt += c.text; } catch (e) {}\nlet pick = null;\ntry { const m = txt.match(/\\{[\\s\\S]*\\}/); pick = m ? JSON.parse(m[0]).pick : null; } catch (e) { pick = null; }\nlet chosen = Array.isArray(pick) ? pick.filter(p => p && Number.isInteger(p.i) && cands[p.i]).slice(0, job.need) : null;\nconst vision = !!chosen;\nif (!chosen) chosen = cands.slice(0, job.need).map((_, i) => ({ i, scene: null }));\nconst h = (s) => { let x = 2166136261; for (const ch of String(s)) { x ^= ch.codePointAt(0); x = Math.imul(x, 16777619) >>> 0; } return x.toString(16).padStart(8, '0'); };\nconst slug = String(job.name || 'item').toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'item';\nif (!chosen.length) return [{ json: { skip: true, note: 'модель не обрала жодного фото', vision } }];\nreturn chosen.map(p => {\n  const c = cands[p.i];\n  const ext = /webp/i.test(c.json.mime) ? 'webp' : /png/i.test(c.json.mime) ? 'png' : 'jpg';\n  const id = h(c.json.url) + h(job.name);\n  return { json: { ...c.json, scene: p.scene, vision, media_id: 'FND-' + id.slice(0, 12), path: 'found/' + slug + '/' + id.slice(0, 12) + '.' + ext }, binary: c.binary };\n});"
+        }
+      },
+      {
+        "id": "if-picked-",
+        "name": "IF - Picked?",
+        "type": "n8n-nodes-base.if",
+        "typeVersion": 2.2,
+        "position": [
+          3300,
+          0
+        ],
+        "parameters": {
+          "conditions": {
+            "options": {
+              "caseSensitive": true,
+              "leftValue": "",
+              "typeValidation": "loose",
+              "version": 2
+            },
+            "combinator": "and",
+            "conditions": [
+              {
+                "id": "if-picked-",
+                "leftValue": "={{ !$json.skip }}",
+                "rightValue": true,
+                "operator": {
+                  "type": "boolean",
+                  "operation": "true",
+                  "singleValue": true
+                }
+              }
+            ]
+          },
+          "options": {}
+        }
+      },
+      {
+        "id": "http-upload",
+        "name": "HTTP - Upload",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.2,
+        "onError": "continueRegularOutput",
+        "position": [
+          3520,
+          0
+        ],
+        "parameters": {
+          "method": "POST",
+          "url": "={{ $('Execute Workflow Trigger').first().json.supabase_url }}/storage/v1/object/post-media/{{ $json.path }}",
+          "authentication": "predefinedCredentialType",
+          "nodeCredentialType": "supabaseApi",
+          "sendHeaders": true,
+          "headerParameters": {
+            "parameters": [
+              {
+                "name": "x-upsert",
+                "value": "true"
+              },
+              {
+                "name": "Content-Type",
+                "value": "={{ $json.mime }}"
+              }
+            ]
+          },
+          "sendBody": true,
+          "contentType": "binaryData",
+          "inputDataFieldName": "data",
+          "options": {
+            "timeout": 60000,
+            "response": {
+              "response": {
+                "fullResponse": true,
+                "neverError": true
+              }
+            }
+          }
+        },
+        "credentials": {
+          "supabaseApi": {
+            "id": "oj5JHcgmtpi0FPHx",
+            "name": "Travel Lab Test"
+          }
+        }
+      },
+      {
+        "id": "code-media-rows",
+        "name": "Code - Media Rows",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "executeOnce": false,
+        "position": [
+          3740,
+          0
+        ],
+        "parameters": {
+          "jsCode": "// Завантажені файли → рядки media (FND-…, hotel_id NULL, destination = назва пункту)\nconst job = $('Execute Workflow Trigger').first().json;\nconst items = $('Code - Pick Photos').all().map(i => i.json);\nconst up = $input.all().map(i => i.json);\nconst now = new Date().toISOString();\n// без глобального URL (пісочниця n8n): хост і абсолютна адреса регулярками\nconst host = (u) => ((String(u || '').match(/^https?:\\/\\/([^/?#]+)/i) || [])[1] || '').replace(/^www\\./i, '').toLowerCase();\nconst absUrl = (u, base) => {\n  u = String(u || '').trim();\n  if (/^https?:\\/\\//i.test(u)) return u;\n  if (u.startsWith('//')) return 'https:' + u;\n  const m = String(base || '').match(/^(https?:\\/\\/[^/?#]+)([^?#]*)/i);\n  if (!m) return null;\n  if (u.startsWith('/')) return m[1] + u;\n  return m[1] + m[2].replace(/[^/]*$/, '') + u;\n};\nconst rows = [];\nitems.forEach((x, i) => {\n  const r = up[i] || {};\n  if (!(r.statusCode >= 200 && r.statusCode < 300)) return;\n  // media_source_check: лише ira_personal | hotel_presskit (ERR-050) — знайдене агентом = hotel_presskit, звідки саме — у description\n  rows.push({ media_id: x.media_id, hotel_id: null, type: 'photo', source: 'hotel_presskit', quality: 'agent_found', storage_path: x.path, synced_at: now,\n    destination: String(job.name).slice(0, 120), usage_count: 0, tags: x.scene ? [x.scene] : [],\n    description: ((x.origin === 'pixabay' ? (x.credit || 'Pixabay') : 'Сайт готелю ' + host(x.source_url)) + ' · знайдено агентом для підбірки · ' + (x.origin === 'pixabay' ? x.source_url || x.url : x.url)).slice(0, 400) });\n});\nreturn [{ json: { rows, failed: items.length - rows.length } }];"
+        }
+      },
+      {
+        "id": "http-insert-media",
+        "name": "HTTP - Insert Media",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.2,
+        "executeOnce": true,
+        "onError": "continueRegularOutput",
+        "position": [
+          3960,
+          0
+        ],
+        "parameters": {
+          "method": "POST",
+          "url": "={{ $('Execute Workflow Trigger').first().json.supabase_url }}/rest/v1/media?on_conflict=media_id",
+          "authentication": "predefinedCredentialType",
+          "nodeCredentialType": "supabaseApi",
+          "sendHeaders": true,
+          "headerParameters": {
+            "parameters": [
+              {
+                "name": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "name": "Prefer",
+                "value": "resolution=merge-duplicates,return=representation"
+              }
+            ]
+          },
+          "sendBody": true,
+          "specifyBody": "json",
+          "jsonBody": "={{ JSON.stringify($json.rows) }}",
+          "options": {
+            "response": {
+              "response": {
+                "fullResponse": true,
+                "neverError": true
+              }
+            }
+          }
+        },
+        "credentials": {
+          "supabaseApi": {
+            "id": "oj5JHcgmtpi0FPHx",
+            "name": "Travel Lab Test"
+          }
+        }
+      },
+      {
+        "id": "code-photos-out",
+        "name": "Code - Photos Out",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "executeOnce": true,
+        "position": [
+          4180,
+          100
+        ],
+        "parameters": {
+          "jsCode": "// Підсумок агента для Collection Build\nconst job = $('Execute Workflow Trigger').first().json;\nlet added = [];\ntry { const r = $('HTTP - Insert Media').first().json; if (r.statusCode >= 200 && r.statusCode < 300 && Array.isArray(r.body)) added = r.body.map(x => x.media_id); } catch (e) {}\nlet note = '';\nfor (const n of ['Code - Job', 'Code - Site Pages', 'Code - Site Cands', 'Code - Pixabay Cands', 'Code - Place Query', 'Code - Valid Photos', 'Code - Pick Photos']) {\n  try { const j = $(n).first().json; if (j && j.skip) { note = j.note || ''; break; } } catch (e) {}\n}\nreturn [{ json: { key: job.key, name: job.name, need: job.need, added, note: added.length ? '' : (note || 'нічого не знайшов') } }];"
+        }
+      }
+    ],
+    "connections": {
+      "Execute Workflow Trigger": {
+        "main": [
+          [
+            {
+              "node": "Code - Job",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Code - Job": {
+        "main": [
+          [
+            {
+              "node": "IF - Go?",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "IF - Go?": {
+        "main": [
+          [
+            {
+              "node": "IF - Place?",
+              "type": "main",
+              "index": 0
+            }
+          ],
+          [
+            {
+              "node": "Code - Photos Out",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "IF - Place?": {
+        "main": [
+          [
+            {
+              "node": "OpenAI - Place EN",
+              "type": "main",
+              "index": 0
+            }
+          ],
+          [
+            {
+              "node": "OpenAI - Find Site",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "OpenAI - Place EN": {
+        "main": [
+          [
+            {
+              "node": "Code - Place Query",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Code - Place Query": {
+        "main": [
+          [
+            {
+              "node": "HTTP - Pixabay Search",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "HTTP - Pixabay Search": {
+        "main": [
+          [
+            {
+              "node": "Code - Pixabay Cands",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Code - Pixabay Cands": {
+        "main": [
+          [
+            {
+              "node": "IF - Candidates?",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "OpenAI - Find Site": {
+        "main": [
+          [
+            {
+              "node": "Code - Site Pages",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Code - Site Pages": {
+        "main": [
+          [
+            {
+              "node": "IF - Pages?",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "IF - Pages?": {
+        "main": [
+          [
+            {
+              "node": "HTTP - Fetch Page",
+              "type": "main",
+              "index": 0
+            }
+          ],
+          [
+            {
+              "node": "Code - Photos Out",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "HTTP - Fetch Page": {
+        "main": [
+          [
+            {
+              "node": "Code - Site Cands",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Code - Site Cands": {
+        "main": [
+          [
+            {
+              "node": "IF - Candidates?",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "IF - Candidates?": {
+        "main": [
+          [
+            {
+              "node": "HTTP - Download",
+              "type": "main",
+              "index": 0
+            }
+          ],
+          [
+            {
+              "node": "Code - Photos Out",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "HTTP - Download": {
+        "main": [
+          [
+            {
+              "node": "Code - Valid Photos",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Code - Valid Photos": {
+        "main": [
+          [
+            {
+              "node": "IF - Valid?",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "IF - Valid?": {
+        "main": [
+          [
+            {
+              "node": "OpenAI - Pick Photos",
+              "type": "main",
+              "index": 0
+            }
+          ],
+          [
+            {
+              "node": "Code - Photos Out",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "OpenAI - Pick Photos": {
+        "main": [
+          [
+            {
+              "node": "Code - Pick Photos",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Code - Pick Photos": {
+        "main": [
+          [
+            {
+              "node": "IF - Picked?",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "IF - Picked?": {
+        "main": [
+          [
+            {
+              "node": "HTTP - Upload",
+              "type": "main",
+              "index": 0
+            }
+          ],
+          [
+            {
+              "node": "Code - Photos Out",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "HTTP - Upload": {
+        "main": [
+          [
+            {
+              "node": "Code - Media Rows",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Code - Media Rows": {
+        "main": [
+          [
+            {
+              "node": "HTTP - Insert Media",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "HTTP - Insert Media": {
+        "main": [
+          [
+            {
+              "node": "Code - Photos Out",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      }
+    },
+    "nodeGroups": [],
+    "authors": "Vlad Klevtsov",
+    "name": null,
+    "description": null,
+    "autosaved": false,
+    "createdAt": "2026-12-20T13:36:19.801Z",
+    "updatedAt": "2026-12-20T13:36:19.801Z",
+    "workflowPublishHistory": [
+      {
+        "id": 1250,
+        "workflowId": "iQJL9LRtJl7G8Xmw",
+        "versionId": "c9b3faa4-ba89-47ce-bbbf-89002aa3b7c8",
+        "event": "activated",
+        "userId": "07fa6c8e-d08f-4fe1-8eb7-e814e59e126f",
+        "createdAt": "2026-12-20T13:36:20.009Z"
+      },
+      {
+        "id": 1257,
+        "workflowId": "iQJL9LRtJl7G8Xmw",
+        "versionId": "c9b3faa4-ba89-47ce-bbbf-89002aa3b7c8",
+        "event": "deactivated",
+        "userId": "07fa6c8e-d08f-4fe1-8eb7-e814e59e126f",
+        "createdAt": "2026-12-20T13:36:30.708Z"
+      },
+      {
+        "id": 1258,
+        "workflowId": "iQJL9LRtJl7G8Xmw",
+        "versionId": "c9b3faa4-ba89-47ce-bbbf-89002aa3b7c8",
+        "event": "activated",
+        "userId": "07fa6c8e-d08f-4fe1-8eb7-e814e59e126f",
+        "createdAt": "2026-12-20T13:36:30.716Z"
+      },
+      {
+        "id": 1259,
+        "workflowId": "iQJL9LRtJl7G8Xmw",
+        "versionId": "c9b3faa4-ba89-47ce-bbbf-89002aa3b7c8",
+        "event": "deactivated",
+        "userId": "07fa6c8e-d08f-4fe1-8eb7-e814e59e126f",
+        "createdAt": "2026-12-20T13:36:31.202Z"
+      },
+      {
+        "id": 1260,
+        "workflowId": "iQJL9LRtJl7G8Xmw",
+        "versionId": "c9b3faa4-ba89-47ce-bbbf-89002aa3b7c8",
+        "event": "activated",
+        "userId": "07fa6c8e-d08f-4fe1-8eb7-e814e59e126f",
+        "createdAt": "2026-12-20T13:36:31.207Z"
+      }
+    ]
+  },
+  "parentFolder": null
+}

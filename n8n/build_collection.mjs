@@ -17,6 +17,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { RULES_JS } from './ira_rules.mjs'
+import { URLJS, NAME_JS, SIBLINGS_JS, SRC_JS, POOL_JS as POOL_SHARED } from './photo_shared.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const mode = process.argv[2] || 'dump'
@@ -74,117 +75,194 @@ const to = (...names) => ({ main: [names.map((n) => ({ node: n, type: 'main', in
 const branches = (t, f) => ({ main: [t ? [{ node: t, type: 'main', index: 0 }] : [], f ? [{ node: f, type: 'main', index: 0 }] : []] })
 
 // ═══════════════════════ 2) Collection Photos (sub) ═══════════════════════
-const URLJS = `// без глобального URL (пісочниця n8n): хост і абсолютна адреса регулярками
-const host = (u) => ((String(u || '').match(/^https?:\\/\\/([^/?#]+)/i) || [])[1] || '').replace(/^www\\./i, '').toLowerCase();
-const absUrl = (u, base) => {
-  u = String(u || '').trim();
-  if (/^https?:\\/\\//i.test(u)) return u;
-  if (u.startsWith('//')) return 'https:' + u;
-  const m = String(base || '').match(/^(https?:\\/\\/[^/?#]+)([^?#]*)/i);
-  if (!m) return null;
-  if (u.startsWith('/')) return m[1] + u;
-  return m[1] + m[2].replace(/[^/]*$/, '') + u;
-};`
-// Вхід: { key, name, country, place, need, supabase_url, exclude: [source_url…] }
-const P_JOB = "$('Execute Workflow Trigger').first().json"
+// Вхід: { key, name, country, city?, place, kind?: hotel|place|theme, q_en?, must?: [..], siblings?: [назви], need, supabase_url,
+//        exclude: [url…], exclude_hosts?: [домен…], website? }  (K4: kind/q_en/must/siblings/exclude_hosts — від WF-071; WF-069 дає place/city/siblings)
+// Вихід: { key, name, need, added: [media_id], hosts: [домен], note }
+const P_JOB = "$('Code - Job').first().json"
 
-const pJob = `// Один пункт підбірки → що шукаємо
-const j = ${P_JOB};
+const pJob = `// Один пункт → що шукаємо (готель / напрямок / тема)
+const j = $('Execute Workflow Trigger').first().json;
 const need = Math.max(0, Math.min(5, Number(j.need) || 0));
-const place = !!j.place;
-const pixabay = ${CFG.pixabay ? 'true' : 'false'};
-return [{ json: { ...j, need, place, go: need > 0 } }];`
+const kind = ['hotel', 'place', 'theme'].includes(j.kind) ? j.kind : (j.place ? 'place' : 'hotel');
+const arr = (x) => Array.isArray(x) ? x.filter(Boolean).map(String) : [];
+return [{ json: { ...j, need, kind, place: kind !== 'hotel', siblings: arr(j.siblings), exclude: arr(j.exclude), exclude_hosts: arr(j.exclude_hosts), must: arr(j.must), go: need > 0 } }];`
 
 const pSitePrompt = `={{ JSON.stringify({
   model: 'gpt-4.1-mini',
   tools: [{ type: 'web_search_preview' }],
-  input: ($json.place
-    ? 'Знайди ОФІЦІЙНИЙ сайт для «' + $json.name + '»' + ($json.country ? ' (' + $json.country + ')' : '') + ': якщо це приватний острів чи курорт — сайт самого курорту / його оператора, інакше — офіційна туристична рада країни чи регіону (на кшталт visitmaldives.com). НЕ Booking/TripAdvisor/Expedia/агрегатори/Instagram/Pinterest/Wikipedia. '
-    : 'Знайди ОФІЦІЙНИЙ сайт готелю «' + $json.name + '»' + ($json.country ? ' (' + $json.country + ')' : '') + ' — сайт самого готелю або його бренду, НЕ Booking/TripAdvisor/Expedia/агрегатори/Instagram/Pinterest. ') +
-    'Поверни СТРОГО JSON без тексту навколо: {"site": "https://… головна офіційного сайту або null", "pages": ["до 3 URL сторінок цього ж сайту з фото: gallery / photos / rooms / villas / dining / spa"]}. Якщо офіційного сайту не знайшов — {"site": null, "pages": []}.'
+  input: 'Знайди ОФІЦІЙНИЙ сайт готелю «' + $json.name + '»' + ([$json.city, $json.country].filter(Boolean).length ? ' (' + [$json.city, $json.country].filter(Boolean).join(', ') + ')' : '') +
+    ' — сайт самого готелю або сторінку САМЕ цього готелю на сайті бренду (Marriott, Iberostar, Meliá, Ikos…). НЕ Booking/TripAdvisor/Expedia/агрегатори/Instagram/Pinterest. ' +
+    'Увага: на одному курорті бувають різні готелі зі схожими назвами (напр. The Westin Resort Costa Navarino і W Costa Navarino) — потрібні сторінки, де в заголовку саме цей готель.' +
+    (($json.siblings || []).length ? ' Сусіди, яких НЕ брати: ' + $json.siblings.join(', ') + '.' : '') +
+    (($json.exclude_hosts || []).length ? ' НЕ пропонуй сайти ' + $json.exclude_hosts.join(', ') + ' — там виявився інший готель.' : '') +
+    ($json.website ? ' Відомий сайт готелю: ' + $json.website + '.' : '') +
+    ' Поверни СТРОГО JSON без тексту навколо: {"site": "https://… головна офіційного сайту або сторінка готелю на сайті бренду, або null", "pages": ["до 3 URL сторінок цього ж сайту з фото САМЕ цього готелю: gallery / photos / rooms / villas / dining / spa"], "name_en": "офіційна назва готелю латиницею"}. Якщо офіційного сайту не знайшов — {"site": null, "pages": [], "name_en": null}.'
 }) }}`
 
-const pSitePages = `// Відповідь пошуку → сторінки офіційного сайту (той самий домен), до 3 + головна
+const pSitePages = `// Відповідь пошуку → сторінки офіційного сайту (той самий домен), до 3 + головна; домени, де Іра сказала «не той готель», — геть
 const r = $input.first().json;
+const job = ${P_JOB};
 let txt = '';
 try { for (const o of (r.body && r.body.output) || []) for (const c of o.content || []) if (c.type === 'output_text') txt += c.text; } catch (e) {}
 let p = {};
 try { const m = txt.match(/\\{[\\s\\S]*\\}/); p = m ? JSON.parse(m[0]) : {}; } catch (e) { p = {}; }
 const BAD = /booking\\.|tripadvisor|expedia|agoda|hotels\\.com|instagram|facebook|pinterest|kayak|trivago|google\\./i;
 ${URLJS}
-const site = typeof p.site === 'string' && /^https?:\\/\\//.test(p.site) && !BAD.test(p.site) ? p.site : null;
+const blocked = (u) => (job.exclude_hosts || []).some(h => host(u) === h || host(u).endsWith('.' + h));
+const site = typeof p.site === 'string' && /^https?:\\/\\//.test(p.site) && !BAD.test(p.site) && !blocked(p.site) ? p.site : null;
 const root = site ? host(site).split('.').slice(-2).join('.') : '';
-const pages = [...new Set([...(Array.isArray(p.pages) ? p.pages : []), site].filter(u => typeof u === 'string' && /^https?:\\/\\//.test(u) && !BAD.test(u) && root && host(u).endsWith(root)))].slice(0, 4);
-const job = ${P_JOB};
-if (!pages.length) return [{ json: { skip: true, site: null, note: 'офіційний сайт не знайдено', search_status: r.statusCode } }];
-return pages.map(u => ({ json: { url: u, site } }));`
+const pages = [...new Set([...(Array.isArray(p.pages) ? p.pages : []), site].filter(u => typeof u === 'string' && /^https?:\\/\\//.test(u) && !BAD.test(u) && !blocked(u) && root && host(u).endsWith(root)))].slice(0, 4);
+const name_en = typeof p.name_en === 'string' && p.name_en.trim() ? p.name_en.trim() : null;
+if (!pages.length) return [{ json: { skip: true, site: null, name_en, note: 'не знайшов офіційний сайт готелю', detail: 'search HTTP ' + r.statusCode } }];
+return pages.map(u => ({ json: { url: u, site, name_en } }));`
 
-const pExtract = `// HTML сторінок → кандидати-фото (великі jpg/webp з того самого сайту); логотипи, іконки, svg, мініатюри — геть
+// K4: кандидати лише зі сторінок, де в title / og:title / h1 точна назва готелю, а в тексті — країна чи курорт;
+// картинки з назвою сусіднього готелю в адресі або alt — геть
+const pExtract = `// HTML сторінок → перевірка «це саме той готель» → кандидати-фото (великі jpg/webp); логотипи, іконки, svg, мініатюри — геть
 ${URLJS}
+${NAME_JS}
 const pages = $('Code - Site Pages').all().map(i => i.json);
 const res = $input.all().map(i => i.json);
 const job = ${P_JOB};
-const seen = new Set((job.exclude || []).map(u => String(u).split('?')[0]));
-const out = [];
+const nameEn = (pages[0] || {}).name_en || '';
+const vname = /[а-яіїєґ]/i.test(job.name) && nameEn ? nameEn : job.name;
+const sibs = job.siblings || [];
+// той самий кадр у різних розмірах / обрізках (WordPress: photo-800x450.jpg, photo-scaled.jpg, photo.jpg.webp) — один ключ
+const imgKey = (u) => String(u).split('?')[0].replace(/\\.(jpe?g|png)\\.webp$/i, '.$1').replace(/-scaled(?=\\.\\w+$)/i, '').replace(/(-\\d{2,4}x\\d{2,4})+(?=\\.\\w+$)/, '');
+const seen = new Set((job.exclude || []).map(imgKey));
+const out = [], bad = [], okPages = [], blocked = [];
 const BAD = /logo|icon|favicon|sprite|avatar|badge|award|tripadvisor|map|plan|placeholder|blank|pixel|\\.svg|\\.gif|-150x|-300x|thumb|_xs|_sm\\b/i;
-const add = (u, base, page) => {
+const strip = (s) => String(s || '').replace(/<script[\\s\\S]*?<\\/script>/gi, ' ').replace(/<style[\\s\\S]*?<\\/style>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/&amp;/g, '&').replace(/&#0?39;|&rsquo;|&apos;/g, "'").replace(/&[a-z]+;/g, ' ').replace(/\\s+/g, ' ').trim();
+const add = (u, base, page, alt) => {
   if (!u) return;
   u = String(u).trim().replace(/&amp;/g, '&');
   if (u.startsWith('data:')) return;
   u = absUrl(u, base); if (!u) return;
   if (!/^https?:/.test(u) || BAD.test(u) || !/\\.(jpe?g|webp|png)(\\?|$)|\\/image|format=(jpe?g|webp)|imgix|cloudinary|ctfassets/i.test(u)) return;
-  const key = u.split('?')[0];
+  if (siblingHit(u + ' ' + (alt || ''), sibs, vname)) return;
+  // той самий кадр у різних розмірах (WordPress: photo-800x450.jpg / photo.jpg) — один кандидат
+  const key = imgKey(u);
   if (seen.has(key) || seen.has(u)) return;
   seen.add(key);
-  out.push({ url: u, source_url: page, origin: 'hotel_site', credit: null });
+  out.push({ url: u, source_url: page, origin: 'hotel_site', credit: null, alt: String(alt || '').slice(0, 120) });
 };
 res.forEach((r, i) => {
   const page = (pages[i] || {}).url;
   if (!page) return;
   const html = typeof r.body === 'string' ? r.body : typeof r.data === 'string' ? r.data : '';
-  if (!html) return;
-  for (const m of html.matchAll(/<meta[^>]+(?:property|name)=["'](?:og:image|twitter:image)["'][^>]*content=["']([^"']+)["']/gi)) add(m[1], page, page);
-  for (const m of html.matchAll(/(?:srcset|data-srcset)=["']([^"']+)["']/gi)) {
-    const best = m[1].split(',').map(s => s.trim().split(/\\s+/)).map(([u, w]) => ({ u, w: parseInt(w) || 0 })).sort((a, b) => b.w - a.w)[0];
-    if (best && (best.w === 0 || best.w >= 900)) add(best.u, page, page);
+  if (!html || r.statusCode >= 400 || /access denied|attention required|just a moment|request blocked/i.test(html.slice(0, 4000))) { blocked.push(host(page)); bad.push(host(page) + ': HTTP ' + (r.statusCode || '?')); return; }
+  const title = strip((html.match(/<title[^>]*>([\\s\\S]*?)<\\/title>/i) || [])[1]);
+  const ogt = (html.match(/<meta[^>]+property=["']og:title["'][^>]*content=["']([^"']+)["']/i) || html.match(/<meta[^>]+content=["']([^"']+)["'][^>]*property=["']og:title["']/i) || [])[1] || '';
+  const h1 = strip((html.match(/<h1[^>]*>([\\s\\S]*?)<\\/h1>/i) || [])[1]);
+  const head = [title, ogt, h1].join(' | ');
+  if (!nameIn(head, vname)) { bad.push(host(page) + ': у заголовку «' + head.slice(0, 70) + '» немає «' + vname + '»'); return; }
+  if (!placeIn(head + ' ' + strip(html.slice(0, 600000)), job.country, job.city)) { bad.push(host(page) + ': на сторінці немає країни / курорту'); return; }
+  okPages.push(page);
+  for (const m of html.matchAll(/<meta[^>]+(?:property|name)=["'](?:og:image|twitter:image)["'][^>]*content=["']([^"']+)["']/gi)) add(m[1], page, page, '');
+  for (const m of html.matchAll(/<(?:img|source)\\b[^>]*>/gi)) {
+    const tag = m[0];
+    const alt = (tag.match(/\\balt=["']([^"']*)["']/i) || [])[1] || '';
+    const ss = (tag.match(/(?:data-srcset|srcset)=["']([^"']+)["']/i) || [])[1];
+    if (ss) {
+      const best = ss.split(',').map(s => s.trim().split(/\\s+/)).map(([u, w]) => ({ u, w: parseInt(w) || 0 })).sort((a, b) => b.w - a.w)[0];
+      if (best && (best.w === 0 || best.w >= 900)) add(best.u, page, page, alt);
+    }
+    const src = (tag.match(/\\b(?:data-src|data-lazy-src|src)=["']([^"']+)["']/i) || [])[1];
+    if (src) add(src, page, page, alt);
   }
-  for (const m of html.matchAll(/<img[^>]+(?:data-src|data-lazy-src|src)=["']([^"']+)["']/gi)) add(m[1], page, page);
-  for (const m of html.matchAll(/background-image:\\s*url\\(['"]?([^'")]+)['"]?\\)/gi)) add(m[1], page, page);
+  for (const m of html.matchAll(/background-image:\\s*url\\(['"]?([^'")]+)['"]?\\)/gi)) add(m[1], page, page, '');
   // галереї, що вантажить JS: будь-які абсолютні адреси jpg/webp у тексті сторінки (у т.ч. екрановані в JSON https:\\/\\/)
-  for (const m of html.matchAll(/https?:(?:\\\\?\\/){2}[^"'\\s()<>]+?\\.(?:jpe?g|webp)(?:\\?[^"'\\s()<>]*)?/gi)) add(m[0].replace(/\\\\\\//g, '/'), page, page);
+  for (const m of html.matchAll(/https?:(?:\\\\?\\/){2}[^"'\\s()<>]+?\\.(?:jpe?g|webp)(?:\\?[^"'\\s()<>]*)?/gi)) add(m[0].replace(/\\\\\\//g, '/'), page, page, '');
 });
-const cands = out.slice(0, 14);
-if (!cands.length) return [{ json: { skip: true, note: 'на сторінках сайту не знайшов великих фото' } }];
+// кадри, у чиїй адресі / alt є назва САМЕ цього готелю (Ikos-Odisia_…), — першими; загальнобрендові (Ikos-Resorts_…) — після
+const own = (c) => { const t = nameTokens(vname).filter(w => w.length >= 4); return t.length > 0 && t.every(w => fold(c.url + ' ' + (c.alt || '')).includes(w)); };
+const cands = [...out.filter(own), ...out.filter(c => !own(c))].slice(0, 14);
+const note = okPages.length ? 'на сайті готелю не знайшов великих фото' : blocked.length && blocked.length === pages.length ? 'офіційний сайт (' + blocked[0] + ') не пускає автоматичний пошук' : 'на офіційному сайті не знайшов сторінку саме цього готелю';
+if (!cands.length) return [{ json: { skip: true, verified: okPages.length, note, detail: bad.slice(0, 3).join('; ') } }];
 return cands.map(c => ({ json: c }));`
 
-const pPixabayUrl = `={{ 'https://pixabay.com/api/?image_type=photo&orientation=vertical&min_width=800&safesearch=true&per_page=40&q=' + encodeURIComponent($json.q) }}`
+const pPixabayUrl = `={{ 'https://pixabay.com/api/?image_type=photo&min_width=1000&safesearch=true&per_page=60&q=' + encodeURIComponent($json.q) }}`
 
 const pPlaceEnPrompt = `={{ JSON.stringify({
   model: 'gpt-4.1-mini',
-  input: 'Pixabay не розуміє українську. Дай англійську назву цього місця для пошуку стокових travel-фото — ЛИШЕ назва (1–3 слова, напр. «Mauritius», «Sri Lanka», «Zanzibar»), без слів beach/nature/travel: «' + $json.name + '»' + ($json.country && $json.country !== $json.name ? ' (' + $json.country + ')' : '') + '. Поверни СТРОГО JSON: {"q": "english query"}'
+  input: 'Pixabay не розуміє українську. ' + ($json.kind === 'theme'
+      ? 'Тема поста: «' + $json.name + '»' + ($json.country ? ' (' + $json.country + ')' : '') + ($json.q_en ? ', підказка: ' + $json.q_en : '') + '. Дай англійський запит для стокових travel-фото на цю тему: предмет + місце, 2–4 слова (напр. «safari Tanzania»).'
+      : 'Місце: «' + $json.name + '»' + ($json.country && $json.country !== $json.name ? ' (' + $json.country + ')' : '') + '. Дай англійську назву для пошуку стокових travel-фото — ЛИШЕ назва (1–3 слова, напр. «Mauritius», «Sri Lanka», «Zanzibar»), без слів beach/nature/travel.') +
+    ($json.kind === 'theme'
+      ? ' І must — 2–6 КОНКРЕТНИХ англійських слів (нижній регістр) про ПРЕДМЕТ теми, з яких хоч одне буде в тегах правильного фото (для китових акул: whale shark, whaleshark; для сафарі: safari, elephant, lion, giraffe, zebra). БЕЗ загальних слів (ocean, sea, water, underwater, nature, travel, beach, landscape, animal) і без назв місць.'
+      : ' І must — 2–6 англійських слів у нижньому регістрі: назва місця, острова, країни (хоч одне з них буде в тегах правильного фото).') +
+    (($json.must || []).length ? ' Підказка для must: ' + $json.must.join(', ') + '.' : '') +
+    ' Поверни СТРОГО JSON: {"q": "english query", "must": ["word"]}'
 }) }}`
 
-const pPlaceQuery = `// Англійський запит для Pixabay (модель не відповіла → назва + країна як є)
+const pPlaceQuery = `// Англійський запит + обовʼязкові теги для стоку (модель не відповіла → підказки від WF-071 або назва як є)
 const job = ${P_JOB};
 const r = $input.first().json;
 let txt = '';
 try { for (const o of (r.body && r.body.output) || []) for (const c of o.content || []) if (c.type === 'output_text') txt += c.text; } catch (e) {}
-let q = '';
-try { const m = txt.match(/\\{[\\s\\S]*\\}/); q = String((m ? JSON.parse(m[0]) : {}).q || '').trim(); } catch (e) { q = ''; }
+let p = {};
+try { const m = txt.match(/\\{[\\s\\S]*\\}/); p = m ? JSON.parse(m[0]) : {}; } catch (e) { p = {}; }
+let q = String(p.q || job.q_en || '').trim();
 if (!q) q = String(job.name || '') + (job.country && job.country !== job.name ? ' ' + job.country : '') + ' travel';
-return [{ json: { ...job, q } }];`
+// must від Place EN (конкретні слова предмета / місця); загальні слова не рахуються; немає — підказки від WF-071
+const GEN = new Set(['ocean', 'sea', 'water', 'underwater', 'nature', 'travel', 'beach', 'landscape', 'animal', 'animals', 'wildlife', 'tropical', 'island', 'holiday', 'vacation', 'sky', 'sunset', 'tourism']);
+const clean = (a) => [...new Set((Array.isArray(a) ? a : []).map(w => String(w).toLowerCase().trim()).filter(w => w.length >= 3 && !GEN.has(w)))];
+const must = (clean(p.must).length ? clean(p.must) : clean(job.must)).slice(0, 10);
+return [{ json: { ...job, q, must } }];`
 
-const pPixabayCands = `// Pixabay → кандидати (largeImageURL), автор у credit
+const pPixabayCands = `// Pixabay → кандидати (largeImageURL), автор у credit; K4: лише кадри, де в тегах є місце / тема (must)
+${NAME_JS}
 const r = $input.first().json;
-const job = ${P_JOB};
-const seen = new Set(job.exclude || []);
-const photos = (r.body && Array.isArray(r.body.hits) ? r.body.hits : []).filter(p => p && p.largeImageURL && !seen.has(p.pageURL));
-if (!photos.length) return [{ json: { skip: true, note: 'Pixabay нічого не дав (' + (r.statusCode || '?') + ')' } }];
+const qj = $('Code - Place Query').first().json;
+const seen = new Set(qj.exclude || []);
+const must = (qj.must || []).map(fold).filter(Boolean);
+const all = (r.body && Array.isArray(r.body.hits) ? r.body.hits : []).filter(p => p && p.largeImageURL && !seen.has(p.pageURL));
+// тема: тег предмета обовʼязковий, кадри з більшою кількістю збігів — першими; місце: тег місця
+const hits = (p) => { const t = ' ' + fold(p.tags) + ' '; return must.filter(w => t.includes(fold(w))).length; };
+const photos = must.length ? all.map(p => ({ p, n: hits(p) })).filter(x => x.n > 0).sort((a, b) => b.n - a.n).map(x => x.p) : all;
+if (!photos.length) return [{ json: { skip: true, note: all.length ? 'у фотостоку немає кадрів саме з цього місця' : 'фотосток нічого не дав', detail: 'Pixabay ' + (r.statusCode || '?') + ' «' + qj.q + '», hits ' + all.length + ', must ' + (qj.must || []).slice(0, 6).join('/') } }];
 return photos.slice(0, 16).map(p => ({ json: { url: p.largeImageURL, source_url: p.pageURL, origin: 'pixabay', credit: p.user ? 'Фото: ' + p.user + ' / Pixabay' : 'Pixabay' } }));`
+
+// K4 запасне джерело (рішення Влада 20.12 — варіант A): Openverse (Wikimedia Commons + Flickr CC), лише CC0 / Public Domain / CC BY
+// (ND і SA не беремо — текст на фото = зміна кадру). Без ключа: ~10 пошуків на день — вистачає, бо це третя спроба.
+const pOvQuery = `// Сайт / Pixabay не дали → запит до Openverse
+const job = ${P_JOB};
+let pq = null; try { pq = $('Code - Place Query').first().json; } catch (e) { pq = null; }
+let nameEn = ''; try { nameEn = ($('Code - Site Pages').first().json || {}).name_en || ''; } catch (e) {}
+const vname = job.kind === 'hotel' ? (/[а-яіїєґ]/i.test(job.name) && nameEn ? nameEn : job.name) : job.name;
+const q = job.kind === 'hotel' ? vname : (pq && pq.q) || job.q_en || job.name;
+const must = job.kind === 'hotel' ? [] : ((pq && pq.must) || job.must || []);
+const notes = [];
+for (const n of ['Code - Site Pages', 'Code - Site Cands', 'Code - Pixabay Cands']) { try { const j = $(n).first().json; if (j && j.skip && j.note) notes.push(j.note); } catch (e) {} }
+return [{ json: { q, must, vname, prev_note: notes.join('; ') } }];`
+
+const pOvUrl = `={{ 'https://api.openverse.org/v1/images/?license=by,cc0,pdm&mature=false&page_size=20&q=' + encodeURIComponent($json.q) }}`
+
+const pOvCands = `// Openverse → кандидати; готель: назва в заголовку / тегах фото і не сусід; місце / тема: тег must
+${URLJS}
+${NAME_JS}
+const r = $input.first().json;
+const qj = $('Code - OV Query').first().json;
+const job = ${P_JOB};
+const seen = new Set((job.exclude || []).map(u => String(u).split('?')[0]));
+const LIC = { by: 'CC BY', cc0: 'CC0', pdm: 'Public Domain' };
+const rs = r.body && Array.isArray(r.body.results) ? r.body.results : [];
+const ok = rs.filter(x => x && x.url && !seen.has(String(x.url).split('?')[0]) && !seen.has(String(x.foreign_landing_url || '')) && (!x.width || x.width >= 900)
+    && !(job.exclude_hosts || []).includes(host(x.foreign_landing_url)) && LIC[x.license])
+  .filter(x => {
+    const t = (x.title || '') + ' ' + (x.tags || []).map(g => g && g.name).join(' ');
+    if (job.kind === 'hotel') return nameIn(t, qj.vname) && !siblingHit(t, job.siblings, qj.vname);
+    const must = (qj.must || []).map(fold).filter(Boolean);
+    return must.length ? must.some(w => fold(t).includes(w)) : nameIn(t, job.name);
+  });
+const why = r.statusCode === 429 ? 'відкритий фотобанк на сьогодні вичерпав ліміт' : 'у відкритих фотобанках теж нема';
+if (!ok.length) return [{ json: { skip: true, note: (qj.prev_note ? qj.prev_note + '; ' : '') + why, detail: 'Openverse ' + r.statusCode + ' «' + qj.q + '», results ' + rs.length } }];
+return ok.slice(0, 12).map(x => ({ json: { url: x.url, source_url: x.foreign_landing_url, origin: 'openverse',
+  credit: 'Фото: ' + String(x.creator || 'автор невідомий').slice(0, 60) + ' / ' + LIC[x.license] + (x.license_version && x.license !== 'pdm' ? ' ' + x.license_version : '') + ' · джерело ' + host(x.foreign_landing_url) } }));`
 
 // Кандидати качаємо самі: бачимо тип і розмір, а OpenAI отримує лише ті URL, що реально віддають картинку
 const pValid = `// Скачані кандидати → лише справжні фото 60 КБ … 12 МБ
-const c = $('IF - Candidates?').all().map(i => i.json);
+const c = $('Code - Cands').all().map(i => i.json);
 const out = [];
 $input.all().forEach((it, i) => {
   const b = it.binary && it.binary.data;
@@ -196,42 +274,48 @@ $input.all().forEach((it, i) => {
   if (size && (size < 60 * 1024 || size > 12 * 1048576)) return;
   out.push({ json: { ...meta, mime, idx: i }, binary: { data: b } });
 });
-if (!out.length) return [{ json: { skip: true, note: 'жоден кандидат не віддав фото' } }];
+if (!out.length) return [{ json: { skip: true, note: 'знайдені фото не вдалось завантажити' } }];
 return out.slice(0, 16);`
 
+// K4: vision не лише обирає гарні кадри, а й відкидає явно чужі (інший бренд / місто / клімат / не тема). Сумнів → не брати.
 const pVisionBody = `={{ JSON.stringify((() => {
   const job = ${P_JOB};
+  let nameEn = ''; try { nameEn = ($('Code - Site Pages').first().json || {}).name_en || ''; } catch (e) {}
+  const vname = job.kind === 'hotel' && /[а-яіїєґ]/i.test(job.name) && nameEn ? nameEn : job.name;
+  const where = [job.city, job.country].filter(Boolean).join(', ');
+  const what = job.kind === 'hotel' ? 'готель «' + vname + '»' : job.kind === 'theme' ? 'тема «' + job.name + '»' : 'напрямок / місце «' + job.name + '»';
   const c = $input.all().map(i => i.json);
-  const what = job.place ? 'напрямок / місце «' + job.name + '»' : 'готель «' + job.name + '»';
-  const content = [{ type: 'input_text', text: 'Це кандидати у фото для Instagram-підбірки luxury travel-агенції, пункт — ' + what + (job.country ? ' (' + job.country + ')' : '') + '. ' +
-    'Обери до ' + job.need + ' НАЙКРАЩИХ і РІЗНИХ кадрів (номер/вілла, басейн чи пляж, вид, ресторан чи деталь інтерʼєру). НЕ бери: логотипи, текст чи банери, карти, плани, колажі, кадри з людьми на передньому плані (персонал, гості, обличчя — краще кадр без людей), розмиті, дублікати, кадри явно не з цього місця. ' +
-    'Нумерація фото з 0 у порядку надсилання. Поверни СТРОГО JSON: {"pick": [{"i": 0, "scene": "room|pool|beach|view|dining|spa|exterior|detail|nature"}]}. Якщо жодне не підходить — {"pick": []}.' }];
-  c.forEach(x => content.push({ type: 'input_image', image_url: x.url, detail: 'low' }));
+  const content = [{ type: 'input_text', text: 'Це кандидати у фото для Instagram-поста luxury travel-агенції. Потрібно: ' + what + (where ? ' (' + where + ')' : '') + '. ' +
+    'Обери до ' + job.need + ' НАЙКРАЩИХ і РІЗНИХ кадрів (' + (job.kind === 'theme' ? 'на кожному — САМ предмет теми, буквально (тема «китові акули» → китова акула, а не інша риба чи просто море)' : 'номер/вілла, басейн чи пляж, вид, ресторан чи деталь інтерʼєру') + '). НЕ бери: логотипи, текст чи банери, карти, плани, колажі, фотомонтажі, ілюстрації, 3D / AI-рендери, сюрреалістичні кадри, акваріуми, зоопарки, вольєри (для travel — лише в природі), кадри з людьми на передньому плані (персонал, гості, обличчя), розмиті, дублікати. ' +
+    'ПЕРЕВІРКА МІСЦЯ: кожен обраний кадр має узгоджуватися з тим, що потрібно (клімат, рослинність, ландшафт, архітектура, вивіски). Відкинь (reject) кадри з вивіскою чи логотипом ІНШОГО готелю або бренду, місто, сніг / гори / ліс, що не пасують цьому місцю, кадри не на тему.' +
+    ((job.siblings || []).length ? ' Особливо НЕ бери кадри сусідніх готелів: ' + job.siblings.join(', ') + '.' : '') +
+    ' Якщо сумніваєшся, що кадр звідти, — НЕ бери. Номер фото — з підпису «Фото N» перед ним. Поверни СТРОГО JSON: {"pick": [{"i": 0, "scene": "одне слово: room, pool, beach, view, dining, spa, exterior, detail, nature або wildlife"}], "reject": [{"i": 3, "why": "коротко"}]}. Якщо жоден не підходить — {"pick": [], "reject": [...]}.' }];
+  c.forEach((x, i) => { content.push({ type: 'input_text', text: 'Фото ' + i + ':' }); content.push({ type: 'input_image', image_url: x.url, detail: 'low' }); });
   return { model: 'gpt-4.1-mini', input: [{ role: 'user', content }] };
 })()) }}`
 
-const pPick = `// Вибір моделі → до need фото з бінарником; модель не відповіла → перші need за порядком (сторінка/Pixabay уже відсортовані)
+const pPick = `// Вибір моделі → до need фото з бінарником. K4: модель не відповіла → НІЧОГО не вставляємо (без перевірки кадри не беремо)
 const job = ${P_JOB};
 const v = $input.first().json;
 const cands = $('Code - Valid Photos').all();
 let txt = '';
 try { for (const o of (v.body && v.body.output) || []) for (const c of o.content || []) if (c.type === 'output_text') txt += c.text; } catch (e) {}
-let pick = null;
-try { const m = txt.match(/\\{[\\s\\S]*\\}/); pick = m ? JSON.parse(m[0]).pick : null; } catch (e) { pick = null; }
-let chosen = Array.isArray(pick) ? pick.filter(p => p && Number.isInteger(p.i) && cands[p.i]).slice(0, job.need) : null;
-const vision = !!chosen;
-if (!chosen) chosen = cands.slice(0, job.need).map((_, i) => ({ i, scene: null }));
+let pick = null, rej = [];
+try { const m = txt.match(/\\{[\\s\\S]*\\}/); const o = m ? JSON.parse(m[0]) : {}; pick = Array.isArray(o.pick) ? o.pick : null; rej = Array.isArray(o.reject) ? o.reject : []; } catch (e) { pick = null; }
+if (!pick) return [{ json: { skip: true, note: 'перевірка кадрів не відповіла — нічого не вставляю', detail: 'vision HTTP ' + v.statusCode } }];
+const rejected = new Set(rej.map(x => x && x.i));
+const chosen = pick.filter(p => p && Number.isInteger(p.i) && cands[p.i] && !rejected.has(p.i)).slice(0, job.need);
 const h = (s) => { let x = 2166136261; for (const ch of String(s)) { x ^= ch.codePointAt(0); x = Math.imul(x, 16777619) >>> 0; } return x.toString(16).padStart(8, '0'); };
 const slug = String(job.name || 'item').toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'item';
-if (!chosen.length) return [{ json: { skip: true, note: 'модель не обрала жодного фото', vision } }];
+if (!chosen.length) return [{ json: { skip: true, note: 'знайдені кадри не пройшли перевірку (схоже, не те місце)', detail: rej.slice(0, 3).map(x => x && x.why).filter(Boolean).join('; ').slice(0, 200) } }];
 return chosen.map(p => {
   const c = cands[p.i];
   const ext = /webp/i.test(c.json.mime) ? 'webp' : /png/i.test(c.json.mime) ? 'png' : 'jpg';
   const id = h(c.json.url) + h(job.name);
-  return { json: { ...c.json, scene: p.scene, vision, media_id: 'FND-' + id.slice(0, 12), path: 'found/' + slug + '/' + id.slice(0, 12) + '.' + ext }, binary: c.binary };
+  return { json: { ...c.json, scene: String(p.scene || '').split('|')[0].trim() || null, vision: true, rejected: rej.length, media_id: 'FND-' + id.slice(0, 12), path: 'found/' + slug + '/' + id.slice(0, 12) + '.' + ext }, binary: c.binary };
 });`
 
-const pRows = `// Завантажені файли → рядки media (FND-…, hotel_id NULL, destination = назва пункту)
+const pRows = `// Завантажені файли → рядки media (FND-…, hotel_id NULL, destination = назва пункту / теми). Домен джерела — у description
 const job = ${P_JOB};
 const items = $('Code - Pick Photos').all().map(i => i.json);
 const up = $input.all().map(i => i.json);
@@ -242,80 +326,107 @@ items.forEach((x, i) => {
   const r = up[i] || {};
   if (!(r.statusCode >= 200 && r.statusCode < 300)) return;
   // media_source_check: лише ira_personal | hotel_presskit (ERR-050) — знайдене агентом = hotel_presskit, звідки саме — у description
+  const pre = x.origin === 'pixabay' ? (x.credit || 'Pixabay') : x.origin === 'openverse' ? (x.credit || 'Openverse') : 'Сайт готелю ' + host(x.source_url);
+  const url = x.origin === 'hotel_site' ? x.url : (x.source_url || x.url);
+  let d = pre + ' · знайдено агентом · ' + url;
+  if (d.length > 400) d = pre.slice(0, Math.max(30, 380 - url.length)) + ' · ' + url;
   rows.push({ media_id: x.media_id, hotel_id: null, type: 'photo', source: 'hotel_presskit', quality: 'agent_found', storage_path: x.path, synced_at: now,
-    destination: String(job.name).slice(0, 120), usage_count: 0, tags: x.scene ? [x.scene] : [],
-    description: ((x.origin === 'pixabay' ? (x.credit || 'Pixabay') : 'Сайт готелю ' + host(x.source_url)) + ' · знайдено агентом для підбірки · ' + (x.origin === 'pixabay' ? x.source_url || x.url : x.url)).slice(0, 400) });
+    destination: String(job.name).slice(0, 120), usage_count: 0, tags: x.scene ? [x.scene] : [], description: d.slice(0, 400) });
 });
 return [{ json: { rows, failed: items.length - rows.length } }];`
 
-const pOut = `// Підсумок агента для Collection Build
-const job = ${P_JOB};
+const pOut = `// Підсумок агента: що додано, з яких доменів, а якщо нічого — чому
+${URLJS}
+const job = $('Execute Workflow Trigger').first().json;
 let added = [];
 try { const r = $('HTTP - Insert Media').first().json; if (r.statusCode >= 200 && r.statusCode < 300 && Array.isArray(r.body)) added = r.body.map(x => x.media_id); } catch (e) {}
-let note = '';
-for (const n of ['Code - Job', 'Code - Site Pages', 'Code - Site Cands', 'Code - Pixabay Cands', 'Code - Place Query', 'Code - Valid Photos', 'Code - Pick Photos']) {
-  try { const j = $(n).first().json; if (j && j.skip) { note = j.note || ''; break; } } catch (e) {}
+const hosts = [];
+if (added.length) try { for (const x of $('Code - Pick Photos').all().map(i => i.json)) { if (x.skip) continue; const h = x.origin === 'pixabay' ? 'pixabay.com' : host(x.source_url); if (h && !hosts.includes(h)) hosts.push(h); } } catch (e) {}
+const notes = [], details = [];
+for (const n of ['Code - Job', 'Code - Site Pages', 'Code - Site Cands', 'Code - Pixabay Cands', 'Code - OV Cands', 'Code - Valid Photos', 'Code - Pick Photos']) {
+  try { const j = $(n).first().json; if (j && j.skip && j.note && !notes.some(x => x.includes(j.note))) notes.push(j.note); if (j && j.skip && j.detail) details.push(j.detail); } catch (e) {}
 }
-return [{ json: { key: job.key, name: job.name, need: job.need, added, note: added.length ? '' : (note || 'нічого не знайшов') } }];`
+// OV Cands уже містить попередні причини — не дублюємо
+const note = added.length ? '' : (notes.filter((x, i) => !notes.some((y, k) => k !== i && y.includes(x) && y.length > x.length)).join('; ') || 'нічого не знайшов');
+return [{ json: { key: job.key, name: job.name, need: Number(job.need) || 0, added, hosts, note, detail: details.join(' | ').slice(0, 500) } }];`
 
+const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131 Safari/537.36'
 const photosNodes = [
   node('Execute Workflow Trigger', 'n8n-nodes-base.executeWorkflowTrigger', 1.1, 0, { inputSource: 'passthrough' }),
   code('Code - Job', 220, pJob),
   ifNode('IF - Go?', 440, '={{ $json.go }}'),
   ifNode('IF - Place?', 660, '={{ $json.place }}'),
-  // готель: офіційний сайт → сторінки → картинки
+  // готель: офіційний сайт → сторінки (перевірка назви) → картинки
   openai('OpenAI - Find Site', 880, pSitePrompt, { executeOnce: true, y: Y }),
   code('Code - Site Pages', 1100, pSitePages, { y: Y }),
   ifNode('IF - Pages?', 1320, '={{ !$json.skip }}', { y: Y }),
   node('HTTP - Fetch Page', 'n8n-nodes-base.httpRequest', 4.2, 1540, {
     method: 'GET', url: '={{ $json.url }}', sendHeaders: true,
-    headerParameters: { parameters: [{ name: 'User-Agent', value: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131 Safari/537.36' }, { name: 'Accept', value: 'text/html' }] },
+    headerParameters: { parameters: [{ name: 'User-Agent', value: UA }, { name: 'Accept', value: 'text/html' }] },
     options: { timeout: 20000, redirect: { redirect: { maxRedirects: 5 } }, response: { response: { fullResponse: true, neverError: true, responseFormat: 'text' } } },
   }, { onError: 'continueRegularOutput', y: Y }),
   code('Code - Site Cands', 1760, pExtract, { executeOnce: false, y: Y }),
-  // напрямок: Pixabay
-  ...(CFG.pixabay ? [openai('OpenAI - Place EN', 770, pPlaceEnPrompt, { executeOnce: true, y: -Y }), code('Code - Place Query', 825, pPlaceQuery, { y: -Y }), node('HTTP - Pixabay Search', 'n8n-nodes-base.httpRequest', 4.2, 880, {
+  // напрямок / тема: Pixabay
+  openai('OpenAI - Place EN', 770, pPlaceEnPrompt, { executeOnce: true, y: -Y }),
+  code('Code - Place Query', 825, pPlaceQuery, { y: -Y }),
+  node('HTTP - Pixabay Search', 'n8n-nodes-base.httpRequest', 4.2, 880, {
     method: 'GET', url: pPixabayUrl, authentication: 'genericCredentialType', genericAuthType: 'httpQueryAuth',
     options: { timeout: 20000, response: { response: { fullResponse: true, neverError: true } } },
   }, { credentials: { httpQueryAuth: CFG.pixabay }, onError: 'continueRegularOutput', executeOnce: true, y: -Y }),
-  code('Code - Pixabay Cands', 1100, pPixabayCands, { y: -Y })] : []),
-  // спільне: скачати → перевірити → vision → Storage → media
+  code('Code - Pixabay Cands', 1100, pPixabayCands, { y: -Y }),
   ifNode('IF - Candidates?', 1980, '={{ !$json.skip }}'),
-  node('HTTP - Download', 'n8n-nodes-base.httpRequest', 4.2, 2200, {
+  // запасне джерело: Openverse
+  code('Code - OV Query', 1980, pOvQuery, { y: 2 * Y }),
+  node('HTTP - Openverse', 'n8n-nodes-base.httpRequest', 4.2, 2090, {
+    method: 'GET', url: pOvUrl, sendHeaders: true, headerParameters: { parameters: [{ name: 'User-Agent', value: 'TravelLabPhotoAgent/1.0' }] },
+    options: { timeout: 20000, response: { response: { fullResponse: true, neverError: true } } },
+  }, { onError: 'continueRegularOutput', executeOnce: true, y: 2 * Y }),
+  code('Code - OV Cands', 2200, pOvCands, { y: 2 * Y }),
+  ifNode('IF - OV?', 2310, '={{ !$json.skip }}', { y: 2 * Y }),
+  // спільне: кандидати (сайт / Pixabay / Openverse) → скачати → перевірити → vision → Storage → media
+  code('Code - Cands', 2420, `return $input.all();`, { executeOnce: false }),
+  node('HTTP - Download', 'n8n-nodes-base.httpRequest', 4.2, 2640, {
     method: 'GET', url: '={{ $json.url }}', sendHeaders: true,
-    headerParameters: { parameters: [{ name: 'User-Agent', value: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131 Safari/537.36' }] },
+    headerParameters: { parameters: [{ name: 'User-Agent', value: UA }] },
     options: { timeout: 30000, response: { response: { responseFormat: 'file', outputPropertyName: 'data' } } },
   }, { onError: 'continueRegularOutput' }),
-  code('Code - Valid Photos', 2420, pValid, { executeOnce: false }),
-  ifNode('IF - Valid?', 2640, '={{ !$json.skip }}'),
-  openai('OpenAI - Pick Photos', 2860, pVisionBody, { executeOnce: true }),
-  code('Code - Pick Photos', 3080, pPick),
-  ifNode('IF - Picked?', 3300, '={{ !$json.skip }}'),
-  node('HTTP - Upload', 'n8n-nodes-base.httpRequest', 4.2, 3520, {
+  code('Code - Valid Photos', 2860, pValid, { executeOnce: false }),
+  ifNode('IF - Valid?', 3080, '={{ !$json.skip }}'),
+  openai('OpenAI - Pick Photos', 3300, pVisionBody, { executeOnce: true }),
+  code('Code - Pick Photos', 3520, pPick),
+  ifNode('IF - Picked?', 3740, '={{ !$json.skip }}'),
+  node('HTTP - Upload', 'n8n-nodes-base.httpRequest', 4.2, 3960, {
     method: 'POST', url: `={{ ${P_JOB}.supabase_url }}/storage/v1/object/post-media/{{ $json.path }}`,
     authentication: 'predefinedCredentialType', nodeCredentialType: 'supabaseApi',
     sendHeaders: true, headerParameters: { parameters: [{ name: 'x-upsert', value: 'true' }, { name: 'Content-Type', value: '={{ $json.mime }}' }] },
     sendBody: true, contentType: 'binaryData', inputDataFieldName: 'data',
     options: { timeout: 60000, response: { response: { fullResponse: true, neverError: true } } },
   }, { credentials: sb, onError: 'continueRegularOutput' }),
-  code('Code - Media Rows', 3740, pRows, { executeOnce: false }),
-  rest('HTTP - Insert Media', 3960, 'POST', `={{ ${P_JOB}.supabase_url }}/rest/v1/media?on_conflict=media_id`,
+  code('Code - Media Rows', 4180, pRows, { executeOnce: false }),
+  rest('HTTP - Insert Media', 4400, 'POST', `={{ ${P_JOB}.supabase_url }}/rest/v1/media?on_conflict=media_id`,
     '={{ JSON.stringify($json.rows) }}', { prefer: 'resolution=merge-duplicates,return=representation', executeOnce: true }),
-  code('Code - Photos Out', 4180, pOut, { y: Y / 2 }),
+  code('Code - Photos Out', 4620, pOut, { y: Y / 2 }),
 ]
 const photosConn = {
   'Execute Workflow Trigger': to('Code - Job'),
   'Code - Job': to('IF - Go?'),
   'IF - Go?': branches('IF - Place?', 'Code - Photos Out'),
-  // напрямок без ключа Pixabay — офіційний сайт курорту / острова / туристичної ради (план 08.12: джерело №2–3)
-  'IF - Place?': branches(CFG.pixabay ? 'OpenAI - Place EN' : 'OpenAI - Find Site', 'OpenAI - Find Site'),
-  ...(CFG.pixabay ? { 'OpenAI - Place EN': to('Code - Place Query'), 'Code - Place Query': to('HTTP - Pixabay Search'), 'HTTP - Pixabay Search': to('Code - Pixabay Cands'), 'Code - Pixabay Cands': to('IF - Candidates?') } : {}),
+  'IF - Place?': branches('OpenAI - Place EN', 'OpenAI - Find Site'),
+  'OpenAI - Place EN': to('Code - Place Query'),
+  'Code - Place Query': to('HTTP - Pixabay Search'),
+  'HTTP - Pixabay Search': to('Code - Pixabay Cands'),
+  'Code - Pixabay Cands': to('IF - Candidates?'),
   'OpenAI - Find Site': to('Code - Site Pages'),
   'Code - Site Pages': to('IF - Pages?'),
-  'IF - Pages?': branches('HTTP - Fetch Page', 'Code - Photos Out'),
+  'IF - Pages?': branches('HTTP - Fetch Page', 'Code - OV Query'),
   'HTTP - Fetch Page': to('Code - Site Cands'),
   'Code - Site Cands': to('IF - Candidates?'),
-  'IF - Candidates?': branches('HTTP - Download', 'Code - Photos Out'),
+  'IF - Candidates?': branches('Code - Cands', 'Code - OV Query'),
+  'Code - OV Query': to('HTTP - Openverse'),
+  'HTTP - Openverse': to('Code - OV Cands'),
+  'Code - OV Cands': to('IF - OV?'),
+  'IF - OV?': branches('Code - Cands', 'Code - Photos Out'),
+  'Code - Cands': to('HTTP - Download'),
   'HTTP - Download': to('Code - Valid Photos'),
   'Code - Valid Photos': to('IF - Valid?'),
   'IF - Valid?': branches('OpenAI - Pick Photos', 'Code - Photos Out'),
@@ -328,28 +439,7 @@ const photosConn = {
 }
 
 // ═══════════════════════ 1) Collection Build (sub) ═══════════════════════
-const POOL_JS = `// Фото пункту по порядку пріоритету: свої Іри (hotel_id) → знайдені/острівні з цією назвою (destination) →
-// для напрямку ще й фото Іри з готелів цієї країни (по черзі з різних готелів — щоб сітка не була з одного готелю)
-const norm = (s) => String(s || '').toLowerCase().replace(/[’ʼ']/g, '').replace(/\\s+/g, ' ').trim();
-const PLACE = [['мальдів', 'maldives'], ['сейшел', 'seychelles'], ['маврик', 'mauritius'], ['занзібар', 'tanzania'], ['zanzibar', 'tanzania'], ['танзан', 'tanzania'],
-  ['шрі-ланк', 'sri lanka'], ['шрі ланк', 'sri lanka'], ['шри-ланк', 'sri lanka'], ['греці', 'greece'], ['корфу', 'greece'], ['пелопоннес', 'greece'], ['бора-бора', 'french polynesia'],
-  ['полінез', 'french polynesia'], ['сардин', 'italy'], ['італі', 'italy'], ['оае', 'uae'], ['дубай', 'uae'], ['таїланд', 'thailand'], ['балі', 'indonesia'], ['кені', 'kenya'], ['марокко', 'morocco']];
-const countryOf = (name) => { const n = norm(name); const hit = PLACE.find(([k]) => n.includes(k)); return hit ? hit[1] : n; };
-const poolFor = (it, media, hotels) => {
-  const own = it.hotel_id ? media.filter(m => m.hotel_id === it.hotel_id).sort((a, b) => (a.usage_count || 0) - (b.usage_count || 0)) : [];
-  const keys = [norm(it.name), norm(it.said)].filter(Boolean);
-  const byName = media.filter(m => !m.hotel_id && m.destination && keys.some(k => norm(m.destination) === k || (it.place && norm(m.destination).includes(k))));
-  let country = [];
-  if (it.place) {
-    const c = countryOf(it.name || it.said);
-    const hs = Object.values(hotels).filter(h => h && norm(h.country) === c && h.status !== 'Inactive').map(h => h.hotel_id);
-    const by = hs.map(id => media.filter(m => m.hotel_id === id).sort((a, b) => (a.usage_count || 0) - (b.usage_count || 0)));
-    for (let k = 0; by.some(l => l[k]); k++) for (const l of by) if (l[k]) country.push(l[k]);
-  }
-  const seen = new Set(), out = [];
-  for (const m of [...own, ...byName, ...country]) if (!seen.has(m.media_id)) { seen.add(m.media_id); out.push(m); }
-  return out;
-};`
+const POOL_JS = POOL_SHARED
 // Вхід: { story_id, chat_id, at: {date, time} | null, quiet }
 const config = `// Налаштування + що прийшло від роутера
 const s = {};
@@ -364,6 +454,8 @@ const C = "$('Code - Config').first().json"
 
 const planPhotos = `// Пункти підбірки → скільки фото вже є (свої Іри + знайдені агентом раніше) → кому шукати
 ${POOL_JS}
+${NAME_JS}
+${SIBLINGS_JS}
 const c = ${C};
 const st = $('HTTP - Lock Collection').first().json.body[0];
 const col = st.collection || {};
@@ -374,13 +466,17 @@ const media = mb.filter(m => m && m.storage_path);
 const items = (Array.isArray(col.items) ? col.items : []).slice(0, 9).map((x, i) => {
   const h = x.hotel_id ? hotels[x.hotel_id] || null : null;
   const name = h ? h.name : String(x.name || '').trim();
-  return { key: 'i' + i, name, said: x.name, hotel_id: h ? h.hotel_id : null, place: !!x.place, country: h ? h.country : null, words: x.words || null };
+  return { key: 'i' + i, name, said: x.name, hotel_id: h ? h.hotel_id : null, place: !!x.place, country: h ? h.country : (x.place ? null : (PLACE.find(([k]) => norm(x.name).includes(k)) || [])[1] || null), city: h ? h.city || null : null,
+    website: h ? h.website || null : null, words: x.words || null };
 });
 const pool = (it) => poolFor(it, media, hotels);
 const jobs = items.map((it, i) => {
   const have = pool(it).length;
   const want = i === 0 ? 5 : 4; // перший пункт дає ще й обкладинку
-  return { key: it.key, name: it.name, country: it.country, place: it.place, need: Math.max(0, want - have), have, supabase_url: c.supabase_url,
+  // K4: сусіди = готелі того ж курорту з бази + інші готелі цієї підбірки (щоб Westin не взяв кадри W)
+  const siblings = it.place ? [] : [...new Set([...siblingsOf(it.name, it.city, hotels), ...items.filter(o => o !== it && !o.place).map(o => o.name)])].slice(0, 10);
+  return { key: it.key, name: it.name, country: it.country, city: it.city, website: it.website, place: it.place, kind: it.place ? 'place' : 'hotel', siblings,
+    need: Math.max(0, want - have), have, supabase_url: c.supabase_url,
     exclude: media.filter(m => m.destination && norm(m.destination) === norm(it.name)).map(m => (String(m.description || '').match(/https?:\\/\\/\\S+$/) || [''])[0]).filter(Boolean) };
 }).filter(j => j.need > 0);
 return [{ json: { items, jobs, need_any: jobs.length > 0, theme: col.theme || st.title || null, ask: st.ask || null, story: st } }];`
@@ -389,6 +485,7 @@ const jobsOut = `return $('Code - Plan Photos').first().json.jobs.map(j => ({ js
 
 const assemble = `// Фото по пунктах → обкладинка + сітки, слот у плані, вхід генератора
 ${POOL_JS}
+${SRC_JS}
 const c = ${C};
 const P = $('Code - Plan Photos').first().json;
 let media = [];
@@ -416,9 +513,16 @@ if (!coverPick && slides[0] && slides[0].media_ids[0]) { /* обкладинка
 const coverId = coverPick ? coverPick.media_id : (slides[0] && slides[0].media_ids[0]) || null;
 // тема на обкладинці: без числа на початку («три флагманські…» / «топ-5…») — велика цифра вже скаже скільки
 const theme = String(P.theme || 'Підбірка').replace(/^\\s*(топ[- ]?)?(\\d+|два|дві|три|чотири|пʼять|п'ять|шість|сім|вісім|девʼять|дев'ять)\\s+/i, '').trim();
-const found = media.filter(m => m.quality === 'agent_found' && slides.some(s => s.media_ids.includes(m.media_id)));
-const foundNames = [...new Set(slides.filter(s => s.media_ids.some(id => found.some(f => f.media_id === id))).map(s => s.name))];
-const thin = slides.filter(s => s.media_ids.length < 4).map(s => s.name + ' (' + s.media_ids.length + ')');
+const byId = Object.fromEntries(media.map(m => [m.media_id, m]));
+// K4: біля кожного пункту з фото агента — домен джерела; пункти без жодного фото — з причиною від агента
+const foundNames = slides.map(s => {
+  const f = s.media_ids.map(id => byId[id]).filter(m => m && m.quality === 'agent_found');
+  if (!f.length) return null;
+  const hs = [...new Set(f.map(srcHost).filter(Boolean))];
+  return s.name + ' — ' + (hs.join(', ') || 'сайт') + ' (' + f.length + ')';
+}).filter(Boolean);
+const empty = slides.filter(s => !s.media_ids.length).map(s => { const r = report.find(x => x && x.name === s.name); return s.name + (r && r.note ? ' (' + r.note + ')' : ''); });
+const thin = slides.filter(s => s.media_ids.length > 0 && s.media_ids.length < 4).map(s => s.name + ' (' + s.media_ids.length + ')');
 const nodata = items.filter(it => !it.words && !(it.hotel_id && hotels[it.hotel_id] && hotels[it.hotel_id].key_detail)).map(it => it.name);
 const collection = { v: 1, cover: { media_id: coverId, num: slides.length, title: theme, sub: null }, slides: slides.map(s => ({ name: s.name, place: s.place, media_ids: s.media_ids })) };
 const media_ids = [coverId, ...slides.map(s => s.media_ids[0] || null)].filter(Boolean);
@@ -444,7 +548,7 @@ const gen_items = items.map(it => {
     hotel: h ? { key_detail: h.key_detail || null, who_for: h.who_for || null, caveat: h.caveat || null, ira_visited: !!h.ira_visited, ira_notes: h.ira_notes || null } : null };
 });
 return [{ json: { plan_row, collection, media_ids, gen_items, theme: P.theme, ask: P.ask, when_text, date_label: d.toFormat('dd.MM'),
-  found_names: foundNames, thin, nodata, photo_report: report, slides_count: slides.length + 1 } }];`
+  found_names: foundNames, empty, thin, nodata, photo_report: report, slides_count: slides.length + 1 } }];`
 
 const genInput = `// Вхід Post Generator: форма collection (сет K), Instagram-карусель
 ${RULES_JS}
@@ -466,7 +570,8 @@ const plan = $('HTTP - Insert Plan').first().json.body[0];
 const ok = !!(g.status && g.status !== 'failed' && g.text);
 const lintErr = g.lint_errors || [];
 const notes = [];
-if (A.found_names.length) notes.push('Частину фото знайшов агент на офіційних сайтах (' + A.found_names.join(', ') + ') — глянь, чи пасують');
+if (A.found_names.length) notes.push('📷 Фото від агента (у бібліотеці не було): ' + A.found_names.join('; ') + '. Глянь, чи пасують; якщо ні — напиши коментарем «<назва> — не той готель»');
+if ((A.empty || []).length) notes.push('Без перевірених фото, слайд темний: ' + A.empty.join('; ') + ' — додай свої через «Фото готелю»');
 if (A.thin.length) notes.push('Мало фото (у дужках скільки є): ' + A.thin.join(', ') + ' — можна додати свої через «Фото острова» / «Фото готелю»');
 if (A.nodata.length) notes.push('Про ' + A.nodata.join(', ') + ' немає фактів у базі — допиши коментарем, що сказати');
 return [{ json: { _ok: ok, _error: ok ? '' : String(g.error || g.status || 'генератор не повернув текст').slice(0, 300), plan_id: plan.id, notes,

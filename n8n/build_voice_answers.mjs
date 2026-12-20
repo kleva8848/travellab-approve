@@ -74,6 +74,8 @@ const CFG = {
   selfId: process.env.TL_VOICE_CORE_ID || 'rq6TbVhPdhaaHx4k',
   // Сет K: пост-підбірку робить «[TravelLab] Collection Build (sub)» — n8n/build_collection.mjs; у тестовій копії — id тестової копії
   collectionBuildId: process.env.TL_COLLECTION_BUILD_ID || 'aQ7nPpjkyw7VJep9',
+  // Сет K4: «у поста бракує фото → агент» — [TravelLab] Post Photos (sub) WF-071 (n8n/build_post_photos.mjs); тест — bltiWpdINvL1Gjpz
+  postPhotosId: process.env.TL_POST_PHOTOS_ID || '6cm9YDHH6aOsUPcF',
   hookPath: process.env.TL_TEST_HOOK || 'travellab-bot-update-test',
   hookId: process.env.TL_TEST_HOOK_ID || '6b2f0d8e-91a4-4c7b-a3e5-tl-bot-update-test',
 }
@@ -694,7 +696,8 @@ return [{ json: {
   _ok: ok,
   _error: ok ? '' : String(g.error || g.status || 'генератор не повернув текст').slice(0, 300),
   plan_id: plan.id,
-  photo_count: plan.hotel_id ? 1 : 0,
+  // K4: фото й без готелю (IG feed = 1): свої Іри за hotel_id → її бібліотека за темою → агент WF-071
+  photo_count: 1,
   rpc: ok ? {
     p_content_plan_id: plan.id,
     p_text: g.text,
@@ -711,6 +714,13 @@ return [{ json: {
   } : null
 } }];`
 
+// K4: вхід WF-071 — що вже підібрав ranked (фото готелю Іри), скільки треба, текст поста
+const storyPhotoInput = `const g = $('Code - Story Gen Parse').first().json;
+const okIds = (j) => j && j.statusCode >= 200 && j.statusCode < 300 && Array.isArray(j.body) ? j.body : null;
+let ids = okIds($('HTTP - Story Photos (ranked)').first().json);
+if (!ids) { try { ids = okIds($('HTTP - Story Photos').first().json); } catch (e) { ids = null; } }
+return [{ json: { plan_id: g.plan_id, need: g.photo_count || 0, have_ids: ids || [], text: (g.rpc || {}).p_text || '' } }];`
+
 const storyResult = `// Підсумок: пост у апці → Ірі «готово» з кнопкою на пост; ні → відкат + Владу
 const r = $('Code - Story When').first().json;
 const prev = $prevNode.name;
@@ -723,8 +733,10 @@ else if (prev === 'IF - Story Generated?') note = $json._error || 'генера�
 else { ok = $json.statusCode >= 200 && $json.statusCode < 300; if (!ok) note = 'версія не записалась: ' + msg($json); }
 const base = r.mini_app_url;
 const postUrl = planId && base ? base + '/?startapp=post_' + planId : base;
+let photoLine = '';
+try { photoLine = ($('Execute - Story Post Photos').first().json || {}).found_text || ''; } catch (e) { photoLine = ''; }
 if (ok) return [{ json: { ok: true, chat_id: r.chat_id, kind: 'button', url: postUrl, button: '👀 Глянути пост',
-  text: 'Готово ✨ ' + (r.story.title ? '«' + r.story.title + '» — пост' : 'Пост з твоєю історією') + ' для Instagram ' + r.when_text + '.\\n\\nГлянь і затверди в апці — дату й час можна змінити там же.' } }];
+  text: 'Готово ✨ ' + (r.story.title ? '«' + r.story.title + '» — пост' : 'Пост з твоєю історією') + ' для Instagram ' + r.when_text + '.' + (photoLine ? '\\n\\n' + photoLine : '') + '\\n\\nГлянь і затверди в апці — дату й час можна змінити там же.' } }];
 return [{ json: { ok: false, plan_id: planId, story_id: r.story.id, supabase_url: r.supabase_url,
   admin_chat_id: r.admin_chat_id, admin_text: '⚠️ Історія «' + String(r.story.transcript_clean || '').slice(0, 60) + '…» → пост на ' + r.date_label + ' не вийшов: ' + note,
   chat_id: r.chat_id, kind: 'button', url: postUrl, button: 'Відкрити TravelLab',
@@ -1133,6 +1145,11 @@ const coreNodes = [
   ifNode('IF - Story Ranked?', 5720, '={{ $json.statusCode >= 200 && $json.statusCode < 300 && Array.isArray($json.body) }}', { y: 15 * Y }),
   rest('HTTP - Story Photos', 5720, 'POST', "={{ $('Code - Story When').first().json.supabase_url }}/rest/v1/rpc/tl_pick_media",
     "={{ JSON.stringify({ p_plan_id: $('Code - Story Gen Parse').first().json.plan_id, p_count: $('Code - Story Gen Parse').first().json.photo_count || 0 }) }}", { prefer: 'return=representation', y: 16 * Y }),
+  // K4: бракує фото (історія без готелю, мало своїх) → WF-071: бібліотека Іри за темою → агент (сайт готелю / Pixabay / Openverse)
+  node('Code - Story Photo Input', 'n8n-nodes-base.code', 2, 5830, { jsCode: storyPhotoInput }, { executeOnce: true, y: 14 * Y }),
+  node('Execute - Story Post Photos', 'n8n-nodes-base.executeWorkflow', 1.2, 5885, {
+    source: 'database', workflowId: { __rl: true, value: CFG.postPhotosId, mode: 'id' }, mode: 'once', options: { waitForSubWorkflow: true },
+  }, { onError: 'continueRegularOutput', y: 14 * Y }),
   rest('HTTP - Story Add Version', 5940, 'POST', "={{ $('Code - Story When').first().json.supabase_url }}/rest/v1/rpc/tl_add_version",
     `={{ JSON.stringify((() => {
   const r = { ...$('Code - Story Gen Parse').first().json.rpc };
@@ -1140,7 +1157,9 @@ const coreNodes = [
   const ranked = okIds($('HTTP - Story Photos (ranked)').first().json);
   let fallback = null;
   try { fallback = okIds($('HTTP - Story Photos').first().json); } catch (e) { fallback = null; }
-  const ids = ranked || fallback || [];
+  let pp = null;
+  try { pp = $('Execute - Story Post Photos').first().json; } catch (e) { pp = null; }
+  const ids = pp && Array.isArray(pp.media_ids) && pp.media_ids.length ? pp.media_ids : (ranked || fallback || []);
   if (ids.length) r.p_media_ids = ids;
   return r;
 })()) }}`, { prefer: 'return=representation', y: 15 * Y }),
@@ -1280,8 +1299,10 @@ const coreConnections = {
     'Supabase - Get Rules', 'Code - Story Gen Input', 'Execute - Post Generator', 'Code - Story Gen Parse', 'IF - Story Generated?'),
   'IF - Story Generated?': branches('HTTP - Story Photos (ranked)', 'Code - Story Result'),
   'HTTP - Story Photos (ranked)': to('IF - Story Ranked?'),
-  'IF - Story Ranked?': branches('HTTP - Story Add Version', 'HTTP - Story Photos'),
-  'HTTP - Story Photos': to('HTTP - Story Add Version'),
+  'IF - Story Ranked?': branches('Code - Story Photo Input', 'HTTP - Story Photos'),
+  'HTTP - Story Photos': to('Code - Story Photo Input'),
+  'Code - Story Photo Input': to('Execute - Story Post Photos'),
+  'Execute - Story Post Photos': to('HTTP - Story Add Version'),
   ...chain('HTTP - Story Add Version', 'Code - Story Result', 'IF - Story Done?'),
   'IF - Story Done?': branches('Code - Reply', 'HTTP - Story Plan Revert'),
   ...chain('HTTP - Story Plan Revert', 'HTTP - Story Unlock', 'Telegram - Story Fail Admin', 'Code - Story Fail Reply', 'Code - Reply'),
