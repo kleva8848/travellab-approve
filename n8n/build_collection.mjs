@@ -7,12 +7,12 @@
 //    content_plan IG feed_carousel (pillar collection) → Post Generator form 'collection' (підпис) → tl_add_version → Ірі «Готово ✨».
 // 2) «[TravelLab] Collection Photos (sub)» — агент пошуку фото під ОДИН пункт підбірки (безкоштовний бонус Влада для Іри):
 //    готель → gpt-4.1-mini з вебпошуком знаходить офіційний сайт і сторінки галереї → картинки зі сторінок;
-//    напрямок → Pexels (лише якщо є credential «Pexels API»). Кандидати качаємо самі (перевірка типу/розміру) → gpt-4.1-mini (vision)
+//    напрямок → Pixabay (лише якщо є credential «Pixabay API»). Кандидати качаємо самі (перевірка типу/розміру) → gpt-4.1-mini (vision)
 //    обирає до need різних кадрів без людей/логотипів → Storage post-media/found/… → media (FND-…, hotel_id NULL, destination = назва пункту,
-//    source hotel_site | pexels, quality agent_found, джерело в description). hotel_id NULL навмисно: знайдені фото йдуть лише в підбірки,
+//    source hotel_site | pixabay, quality agent_found, джерело в description). hotel_id NULL навмисно: знайдені фото йдуть лише в підбірки,
 //    не змішуються з бібліотекою Іри для звичайних постів (tl_pick_media_ranked бере за hotel_id). Instagram не скрейпимо.
 // Прод (19.12): Build aQ7nPpjkyw7VJep9, Photos iQJL9LRtJl7G8Xmw. Тест: G1If4sPjJ6LQVMGX / 0UV2H7DGlTq4CL0u, генератор-копія xJ2mj6ro4Q4YI5u3 (вимкнені).
-// Pexels: TL_PEXELS_CRED_ID=<id credential> node n8n/build_collection.mjs update aQ7nPpjkyw7VJep9 — і далі activate (публікація).
+// Pixabay: TL_PIXABAY_CRED_ID=<id credential> node n8n/build_collection.mjs update aQ7nPpjkyw7VJep9 — і далі activate (публікація).
 import { readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -25,8 +25,8 @@ const CFG = {
   supabase: { id: 'oj5JHcgmtpi0FPHx', name: 'Travel Lab Test' },
   telegram: { id: process.env.TL_TG_CRED_ID || 'n0IdHhMlzZgnnc7K', name: 'TravelLab Ira Bot' },
   openai: { id: 'W0SZsbrcQTP4Dcjx', name: 'n8n_easypanel_p2p_mira' },
-  // Pexels (Header Auth, Authorization: <ключ>) — заводить Влад; без нього напрямки беруть лише фото Іри з бази
-  pexels: process.env.TL_PEXELS_CRED_ID ? { id: process.env.TL_PEXELS_CRED_ID, name: 'Pexels API' } : null,
+  // Pixabay (Query Auth: key=<ключ>, ID QaOnWSBTAHKV8egE) — заводить Влад; без нього напрямки беруть лише фото Іри з бази
+  pixabay: { id: process.env.TL_PIXABAY_CRED_ID || 'QaOnWSBTAHKV8egE', name: 'Pixabay API' },
   generatorId: isTest ? (process.env.TL_TEST_GENERATOR_ID || 'xJ2mj6ro4Q4YI5u3') : 'VZk3w2jPwXFexId2',
   photosId: process.argv[4] || process.env.TL_COLLECTION_PHOTOS_ID || (isTest ? '0UV2H7DGlTq4CL0u' : 'iQJL9LRtJl7G8Xmw'),
 }
@@ -92,7 +92,7 @@ const pJob = `// Один пункт підбірки → що шукаємо
 const j = ${P_JOB};
 const need = Math.max(0, Math.min(5, Number(j.need) || 0));
 const place = !!j.place;
-const pexels = ${CFG.pexels ? 'true' : 'false'};
+const pixabay = ${CFG.pixabay ? 'true' : 'false'};
 return [{ json: { ...j, need, place, go: need > 0 } }];`
 
 const pSitePrompt = `={{ JSON.stringify({
@@ -157,15 +157,30 @@ const cands = out.slice(0, 14);
 if (!cands.length) return [{ json: { skip: true, note: 'на сторінках сайту не знайшов великих фото' } }];
 return cands.map(c => ({ json: c }));`
 
-const pPexelsUrl = `={{ 'https://api.pexels.com/v1/search?per_page=15&orientation=portrait&query=' + encodeURIComponent($json.name + ($json.country && $json.country !== $json.name ? ' ' + $json.country : '') + ' travel') }}`
+const pPixabayUrl = `={{ 'https://pixabay.com/api/?image_type=photo&orientation=vertical&min_width=800&safesearch=true&per_page=40&q=' + encodeURIComponent($json.q) }}`
 
-const pPexelsCands = `// Pexels → кандидати (large2x), автор у credit
+const pPlaceEnPrompt = `={{ JSON.stringify({
+  model: 'gpt-4.1-mini',
+  input: 'Pixabay не розуміє українську. Дай англійську назву цього місця для пошуку стокових travel-фото — ЛИШЕ назва (1–3 слова, напр. «Mauritius», «Sri Lanka», «Zanzibar»), без слів beach/nature/travel: «' + $json.name + '»' + ($json.country && $json.country !== $json.name ? ' (' + $json.country + ')' : '') + '. Поверни СТРОГО JSON: {"q": "english query"}'
+}) }}`
+
+const pPlaceQuery = `// Англійський запит для Pixabay (модель не відповіла → назва + країна як є)
+const job = ${P_JOB};
+const r = $input.first().json;
+let txt = '';
+try { for (const o of (r.body && r.body.output) || []) for (const c of o.content || []) if (c.type === 'output_text') txt += c.text; } catch (e) {}
+let q = '';
+try { const m = txt.match(/\\{[\\s\\S]*\\}/); q = String((m ? JSON.parse(m[0]) : {}).q || '').trim(); } catch (e) { q = ''; }
+if (!q) q = String(job.name || '') + (job.country && job.country !== job.name ? ' ' + job.country : '') + ' travel';
+return [{ json: { ...job, q } }];`
+
+const pPixabayCands = `// Pixabay → кандидати (largeImageURL), автор у credit
 const r = $input.first().json;
 const job = ${P_JOB};
 const seen = new Set(job.exclude || []);
-const photos = (r.body && Array.isArray(r.body.photos) ? r.body.photos : []).filter(p => p && p.src && !seen.has(p.url));
-if (!photos.length) return [{ json: { skip: true, note: 'Pexels нічого не дав (' + (r.statusCode || '?') + ')' } }];
-return photos.slice(0, 12).map(p => ({ json: { url: p.src.large2x || p.src.large, source_url: p.url, origin: 'pexels', credit: p.photographer ? 'Фото: ' + p.photographer + ' / Pexels' : 'Pexels' } }));`
+const photos = (r.body && Array.isArray(r.body.hits) ? r.body.hits : []).filter(p => p && p.largeImageURL && !seen.has(p.pageURL));
+if (!photos.length) return [{ json: { skip: true, note: 'Pixabay нічого не дав (' + (r.statusCode || '?') + ')' } }];
+return photos.slice(0, 16).map(p => ({ json: { url: p.largeImageURL, source_url: p.pageURL, origin: 'pixabay', credit: p.user ? 'Фото: ' + p.user + ' / Pixabay' : 'Pixabay' } }));`
 
 // Кандидати качаємо самі: бачимо тип і розмір, а OpenAI отримує лише ті URL, що реально віддають картинку
 const pValid = `// Скачані кандидати → лише справжні фото 60 КБ … 12 МБ
@@ -182,7 +197,7 @@ $input.all().forEach((it, i) => {
   out.push({ json: { ...meta, mime, idx: i }, binary: { data: b } });
 });
 if (!out.length) return [{ json: { skip: true, note: 'жоден кандидат не віддав фото' } }];
-return out.slice(0, 12);`
+return out.slice(0, 16);`
 
 const pVisionBody = `={{ JSON.stringify((() => {
   const job = ${P_JOB};
@@ -195,7 +210,7 @@ const pVisionBody = `={{ JSON.stringify((() => {
   return { model: 'gpt-4.1-mini', input: [{ role: 'user', content }] };
 })()) }}`
 
-const pPick = `// Вибір моделі → до need фото з бінарником; модель не відповіла → перші need за порядком (сторінка/Pexels уже відсортовані)
+const pPick = `// Вибір моделі → до need фото з бінарником; модель не відповіла → перші need за порядком (сторінка/Pixabay уже відсортовані)
 const job = ${P_JOB};
 const v = $input.first().json;
 const cands = $('Code - Valid Photos').all();
@@ -229,7 +244,7 @@ items.forEach((x, i) => {
   // media_source_check: лише ira_personal | hotel_presskit (ERR-050) — знайдене агентом = hotel_presskit, звідки саме — у description
   rows.push({ media_id: x.media_id, hotel_id: null, type: 'photo', source: 'hotel_presskit', quality: 'agent_found', storage_path: x.path, synced_at: now,
     destination: String(job.name).slice(0, 120), usage_count: 0, tags: x.scene ? [x.scene] : [],
-    description: ((x.origin === 'pexels' ? (x.credit || 'Pexels') : 'Сайт готелю ' + host(x.source_url)) + ' · знайдено агентом для підбірки · ' + (x.origin === 'pexels' ? x.source_url || x.url : x.url)).slice(0, 400) });
+    description: ((x.origin === 'pixabay' ? (x.credit || 'Pixabay') : 'Сайт готелю ' + host(x.source_url)) + ' · знайдено агентом для підбірки · ' + (x.origin === 'pixabay' ? x.source_url || x.url : x.url)).slice(0, 400) });
 });
 return [{ json: { rows, failed: items.length - rows.length } }];`
 
@@ -238,7 +253,7 @@ const job = ${P_JOB};
 let added = [];
 try { const r = $('HTTP - Insert Media').first().json; if (r.statusCode >= 200 && r.statusCode < 300 && Array.isArray(r.body)) added = r.body.map(x => x.media_id); } catch (e) {}
 let note = '';
-for (const n of ['Code - Job', 'Code - Site Pages', 'Code - Site Cands', 'Code - Pexels Cands', 'Code - Valid Photos', 'Code - Pick Photos']) {
+for (const n of ['Code - Job', 'Code - Site Pages', 'Code - Site Cands', 'Code - Pixabay Cands', 'Code - Place Query', 'Code - Valid Photos', 'Code - Pick Photos']) {
   try { const j = $(n).first().json; if (j && j.skip) { note = j.note || ''; break; } } catch (e) {}
 }
 return [{ json: { key: job.key, name: job.name, need: job.need, added, note: added.length ? '' : (note || 'нічого не знайшов') } }];`
@@ -258,12 +273,12 @@ const photosNodes = [
     options: { timeout: 20000, redirect: { redirect: { maxRedirects: 5 } }, response: { response: { fullResponse: true, neverError: true, responseFormat: 'text' } } },
   }, { onError: 'continueRegularOutput', y: Y }),
   code('Code - Site Cands', 1760, pExtract, { executeOnce: false, y: Y }),
-  // напрямок: Pexels
-  ...(CFG.pexels ? [node('HTTP - Pexels Search', 'n8n-nodes-base.httpRequest', 4.2, 880, {
-    method: 'GET', url: pPexelsUrl, authentication: 'genericCredentialType', genericAuthType: 'httpHeaderAuth',
+  // напрямок: Pixabay
+  ...(CFG.pixabay ? [openai('OpenAI - Place EN', 770, pPlaceEnPrompt, { executeOnce: true, y: -Y }), code('Code - Place Query', 825, pPlaceQuery, { y: -Y }), node('HTTP - Pixabay Search', 'n8n-nodes-base.httpRequest', 4.2, 880, {
+    method: 'GET', url: pPixabayUrl, authentication: 'genericCredentialType', genericAuthType: 'httpQueryAuth',
     options: { timeout: 20000, response: { response: { fullResponse: true, neverError: true } } },
-  }, { credentials: { httpHeaderAuth: CFG.pexels }, onError: 'continueRegularOutput', executeOnce: true, y: -Y }),
-  code('Code - Pexels Cands', 1100, pPexelsCands, { y: -Y })] : []),
+  }, { credentials: { httpQueryAuth: CFG.pixabay }, onError: 'continueRegularOutput', executeOnce: true, y: -Y }),
+  code('Code - Pixabay Cands', 1100, pPixabayCands, { y: -Y })] : []),
   // спільне: скачати → перевірити → vision → Storage → media
   ifNode('IF - Candidates?', 1980, '={{ !$json.skip }}'),
   node('HTTP - Download', 'n8n-nodes-base.httpRequest', 4.2, 2200, {
@@ -292,9 +307,9 @@ const photosConn = {
   'Execute Workflow Trigger': to('Code - Job'),
   'Code - Job': to('IF - Go?'),
   'IF - Go?': branches('IF - Place?', 'Code - Photos Out'),
-  // напрямок без ключа Pexels — офіційний сайт курорту / острова / туристичної ради (план 08.12: джерело №2–3)
-  'IF - Place?': branches(CFG.pexels ? 'HTTP - Pexels Search' : 'OpenAI - Find Site', 'OpenAI - Find Site'),
-  ...(CFG.pexels ? { 'HTTP - Pexels Search': to('Code - Pexels Cands'), 'Code - Pexels Cands': to('IF - Candidates?') } : {}),
+  // напрямок без ключа Pixabay — офіційний сайт курорту / острова / туристичної ради (план 08.12: джерело №2–3)
+  'IF - Place?': branches(CFG.pixabay ? 'OpenAI - Place EN' : 'OpenAI - Find Site', 'OpenAI - Find Site'),
+  ...(CFG.pixabay ? { 'OpenAI - Place EN': to('Code - Place Query'), 'Code - Place Query': to('HTTP - Pixabay Search'), 'HTTP - Pixabay Search': to('Code - Pixabay Cands'), 'Code - Pixabay Cands': to('IF - Candidates?') } : {}),
   'OpenAI - Find Site': to('Code - Site Pages'),
   'Code - Site Pages': to('IF - Pages?'),
   'IF - Pages?': branches('HTTP - Fetch Page', 'Code - Photos Out'),
