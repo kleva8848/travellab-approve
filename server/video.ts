@@ -454,7 +454,8 @@ function defaultCover(d: Pick<DraftRow, 'plan' | 'name' | 'place' | 'cover_cands
   return {
     bg: { kind: 'frame', t: coverCands(d)[0]?.t ?? Number(d.plan?.cover ?? 0) },
     kicker: kicker || d.place || '', title: title || d.name || '', y: COVER_Y,
-    wm: d.plan?.wm ?? { kind: 'wm2', pos: 'br', color: 'white' },
+    // 21.12.2026: на обкладинці знак як на постах (wm1), незалежно від знака у відео (так само montage-test/cover.py default_spec)
+    wm: { kind: 'wm1', pos: 'br', color: 'white' },
   }
 }
 
