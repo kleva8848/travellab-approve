@@ -27,14 +27,18 @@ files['post_classic.jpg'] = await sharp(base).composite([{ input: classic }]).jp
 const spec = {
   v: 1, x: 0.5, y: 0.5, w: 0.84, veil: null, color: 'light', source: 'ira',
   blocks: [
-    { role: 'kicker', text: 'Країна · Готель', font: 'jost', size: 0.026, lh: 1.3, gold: [], cap: 'upper' },
-    { role: 'title', text: TEXT, font: 'jost', size: 0.058, lh: 1.22, gold: [0], cap: null },
+    { role: 'kicker', text: 'Сейшельські острови', font: 'montserrat', size: 0.035, lh: 1.25, gold: [], cap: 'upper' },
+    { role: 'title', text: 'Four Seasons\nResort Seychelles', font: 'playfair', size: 0.092, lh: 1.12, gold: [], cap: null },
   ],
 }
 const specPng = await specLayer(W, H, spec, 0)
 files['post_spec.jpg'] = await sharp(base).composite([{ input: specPng }]).jpeg({ quality: 90 }).toBuffer()
 
-// старі спеки з ключами cormorant / tenor / hand мають малюватись Jost
+// гайд Іри: GUIDE — Playfair Bold; ще й усі українські літери ҐЄІЇЙ та апостроф
+const guide = { ...spec, blocks: [{ ...spec.blocks[0], text: 'Практичний гід' }, { ...spec.blocks[1], text: 'Сафарі: ґанок, її, Йорданія, м’ята', font: 'playfair-bold', size: 0.1 }] }
+files['post_guide.jpg'] = await sharp(base).composite([{ input: await specLayer(W, H, guide, 0) }]).jpeg({ quality: 90 }).toBuffer()
+
+// старі спеки з ключами jost / cormorant / tenor / hand: заголовок — Playfair 400, надпис зверху — Montserrat
 const legacy = { ...spec, blocks: spec.blocks.map((b, i) => ({ ...b, font: ['tenor', 'cormorant'][i], cap: i ? 'hand' : 'upper' })) }
 files['post_legacy_keys.jpg'] = await sharp(base).composite([{ input: await specLayer(W, H, legacy, 0) }]).jpeg({ quality: 90 }).toBuffer()
 

@@ -12,25 +12,31 @@ export const GOLD = '#C9B27C'
 
 export type LineStyle = 'hook' | 'title' | 'word' | 'num' | 'sub' | 'label'
 
-// Шрифт — лише Jost (brand/typography.json, 18.12.2026). Ключі cormorant / tenor / hand — для старих збережених планів.
-export type FontKey = 'jost' | 'cormorant' | 'tenor' | 'hand'
+// Шрифти — гайд Іри (brand/typography.json, 21.12.2026): заголовки Playfair Display 400 / 700, підпис і мітка Montserrat 400.
+// Ключі jost / cormorant / tenor / hand лишились у старих планах — такий рядок малюється шрифтом свого стилю.
+export type FontKey = 'playfair' | 'playfair-bold' | 'montserrat' | 'jost' | 'cormorant' | 'tenor' | 'hand'
+export const FONT_KEYS: FontKey[] = ['playfair', 'playfair-bold', 'montserrat']
 
-// Ті самі стилі, що в stories.py (STYLES); font — шрифт за замовчуванням, Іра може змінити на рядку (VLine.font)
+// Ті самі стилі, що в server/video_layers.ts (STYLES); font — шрифт за замовчуванням, Іра може змінити на рядку (VLine.font)
 export const STYLES: Record<LineStyle, { name: string; font: FontKey; size: number; gold: boolean; gap: number; track: number; upper: boolean }> = {
-  hook: { name: 'Заголовок', font: 'jost', size: 76, gold: false, gap: 14, track: 0, upper: false },
-  title: { name: 'Заголовок менший', font: 'jost', size: 64, gold: false, gap: 12, track: 0, upper: false },
-  word: { name: 'Одне слово', font: 'jost', size: 108, gold: false, gap: 10, track: 6, upper: false },
-  num: { name: 'Номер', font: 'jost', size: 110, gold: true, gap: 6, track: 4, upper: false },
-  sub: { name: 'Підпис', font: 'jost', size: 46, gold: false, gap: 12, track: 1, upper: false },
-  label: { name: 'Мітка', font: 'jost', size: 38, gold: true, gap: 10, track: 7, upper: true },
+  hook: { name: 'Заголовок', font: 'playfair', size: 76, gold: false, gap: 14, track: 0, upper: false },
+  title: { name: 'Заголовок менший', font: 'playfair', size: 64, gold: false, gap: 12, track: 0, upper: false },
+  word: { name: 'Одне слово', font: 'playfair-bold', size: 108, gold: false, gap: 10, track: 0, upper: false },
+  num: { name: 'Номер', font: 'playfair', size: 110, gold: true, gap: 6, track: 0, upper: false },
+  sub: { name: 'Підпис', font: 'montserrat', size: 46, gold: false, gap: 12, track: 0, upper: false },
+  label: { name: 'Мітка', font: 'montserrat', size: 38, gold: true, gap: 10, track: 5, upper: true },
 }
-// lh — висота рядка як у Pillow ((ascent+descent)·1.08); scale — множник кегля, (зараз скрізь 1, Jost);
-// script — рукописний: без розрядки й капсу (рвуть з'єднання літер). Копія — у server/video_layers.ts і montage-test/remount_worker.py
-export const FONT: Record<FontKey, { name: string; family: string; weight: number; lh: number; scale: number; script: boolean }> = Object.fromEntries(
-  (Object.keys(typography.legacyWeights) as FontKey[]).map((k) => [k, { name: 'Jost Light', family: `"${typography.family}", sans-serif`, weight: typography.legacyWeights[k], lh: typography.videoLh, scale: 1, script: false }]),
+// lh — висота рядка як у Pillow ((ascent+descent)·1.08); scale — множник кегля (скрізь 1);
+// script — рукописний: без розрядки й капсу. Копія — у server/video_layers.ts
+type Face = keyof typeof typography.faces
+const face = (k: Face) => {
+  const f = typography.faces[k]
+  return { name: f.name, family: `"${f.family}", ${f.family === 'Montserrat' ? 'sans-serif' : 'serif'}`, weight: f.weight, lh: typography.videoLh, scale: 1, script: false }
+}
+export const FONT: Record<FontKey, ReturnType<typeof face>> = Object.fromEntries(
+  [...(Object.keys(typography.faces) as Face[]).map((k) => [k, face(k)]), ...Object.keys(typography.legacyFaces).map((k) => [k, face('playfair')])],
 ) as never
-// Вага рядка — за роллю стилю (typography.videoRoles): заголовок Light, підпис Regular, мітка Medium
-export const styleWeight = (style: LineStyle, fallback: number) => typography.roles[(typography.videoRoles as Record<string, keyof typeof typography.roles>)[style]]?.weight ?? fallback
+const isFace = (k: string | undefined): k is FontKey => !!k && k in typography.faces
 
 // gold — номери слів (з 0), які золотом; у stories.py це *слово*; font — вибір Іри (немає — за стилем)
 export type VLine = { text: string; style: LineStyle; gold: number[]; maxW?: number; font?: FontKey }
@@ -38,8 +44,8 @@ export type VLine = { text: string; style: LineStyle; gold: number[]; maxW?: num
 // Як рядок виглядає: шрифт, кегль, розрядка, капс — одне джерело для прев'ю (і копія логіки в server/video_layers.ts)
 export function lineLook(l: VLine) {
   const st = STYLES[l.style]
-  const f = FONT[l.font ?? st.font]
-  return { f: { ...f, weight: styleWeight(l.style, f.weight) }, size: Math.round(st.size * f.scale), track: f.script ? 0 : st.track, upper: !f.script && st.upper }
+  const f = FONT[isFace(l.font) ? l.font : st.font]
+  return { f, size: Math.round(st.size * f.scale), track: f.script ? 0 : st.track, upper: !f.script && st.upper }
 }
 // Текст прив'язаний до кадрів (from..to), а не до секунд — Ірі простіше «на кадрі 2».
 // Субтитр голосу (сет 6) — sec: [від, до] у секундах (за мовою Іри); from/to там лише для старих версій апки
@@ -94,7 +100,7 @@ export type VideoDraft = {
 // Обкладинка: фон — чистий кадр на t с або фото з бази (media_id, сет 3), kicker — надпис зверху, title — «*золоте* слово»,
 // y — висота центру тексту (1080×1920). Малює сервер (server/video_layers.ts coverJpeg) — і прев'ю, і файл у чат
 export type CoverBg = { kind: 'frame'; t: number } | { kind: 'media'; media_id: string }
-// font / cap (сет 6): шрифт заголовка і рукописна перша літера — той самий Jost, що на фото постів
+// font / cap (сет 6): старі поля, рендер їх ігнорує (шрифти — гайд Іри, 21.12.2026)
 export type CoverSpec = { bg: CoverBg; kicker: string; title: string; y: number; wm: VideoDraft['wm']; font?: 'cormorant' | 'tenor'; cap?: 'hand' | null }
 // Фото з бази для фону: here — цього місця (готель / країна), vertical — 9:16 без обрізки по боках
 export type CoverMedia = { media_id: string; url: string; here: boolean; vertical: boolean }

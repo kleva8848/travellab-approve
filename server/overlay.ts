@@ -1,10 +1,10 @@
 import satori from 'satori'
 import sharp from 'sharp'
 import type { Zone } from './look.js'
-import { blockLines, CAP, capBox, CREAM, el, FONT, GAP, GOLD, GRAPH, loadFonts, TRACK_UPPER, TYPO, typo, weightOf, type El, type SpecFont } from './typo.js'
+import { blockLines, CAP, capBox, CREAM, el, FONT, fontOf, GAP, GOLD, GRAPH, loadFonts, ROLE, TRACK_UPPER, typo, type El, type SpecFont } from './typo.js'
 
 // Текст на фото як у тесті раунду 7: по центру, поля 9%, зверху 8% / знизу 7%.
-// Шрифт — лише Jost (brand/typography.json): заголовок — display (Light), надпис зверху — label (Medium капсом з розрядкою).
+// Шрифти — гайд Іри (brand/typography.json): заголовок — display (Playfair 400), надпис зверху — label (Montserrat 400 капсом з розрядкою).
 // Кремовий на затемненні, графітовий на світлій вуалі. Шрифти й типографіка — server/typo.ts (спільні з редактором Іри, сет 5)
 
 // small — підпис на фото 2–10 каруселі: лише один рядок, дрібніше за заголовок обкладинки
@@ -23,11 +23,11 @@ export async function textLayer(w: number, h: number, t: PhotoText, zone: Zone, 
   const kids: El[] = []
   if (t.kicker) {
     kids.push(el('div', {
-      fontFamily: TYPO.family, fontWeight: TYPO.roles.label.weight, fontSize: Math.round(inner * 0.026), letterSpacing: `${TYPO.roles.label.track}em`, textTransform: 'uppercase',
+      fontFamily: ROLE.label.name, fontWeight: ROLE.label.weight, fontSize: Math.round(inner * 0.026), letterSpacing: `${ROLE.label.track}em`, textTransform: 'uppercase',
       marginBottom: Math.round(inner * 0.022), textShadow: shadow,
     }, t.kicker))
   }
-  kids.push(el('div', { fontFamily: TYPO.family, fontWeight: TYPO.roles.display.weight, fontSize: titleSize, lineHeight: 1.18, textShadow: shadow, whiteSpace: 'pre-line' }, typo(t.title)))
+  kids.push(el('div', { fontFamily: ROLE.display.name, fontWeight: ROLE.display.weight, fontSize: titleSize, lineHeight: 1.18, textShadow: shadow, whiteSpace: 'pre-line' }, typo(t.title)))
 
   const pad = zone.zone === 'top' ? { paddingTop: Math.round(frame + inset + (h - 2 * frame) * 0.08) } : { paddingBottom: Math.round(frame + inset + (h - 2 * frame) * 0.07) }
   const root = el('div', {
@@ -54,13 +54,13 @@ export type PhotoSpec = { v: 1; x: number; y: number; w: number; veil: number | 
 // Блок → вузли satori. Слова — flex-елементи з відступом рівно в пробіл (satori не вміє інлайн-спанів для золотих слів),
 // той самий layout малює DOM-прев'ю в src/components/PhotoEditor.tsx
 function specBlock(b: SpecBlock, unit: number, gap: number, color: string, shadow: string): El[] {
-  const f = FONT[b.font] ?? FONT.jost
+  const f = fontOf(b.font, b.role)
   const size = Math.max(8, Math.round(b.size * unit))
   const upper = !f.script && b.cap === 'upper'
   const track = upper ? TRACK_UPPER * size : 0
   const sp = f.space * size + track
   const gold = new Set(b.gold)
-  const base = { fontFamily: f.name, fontWeight: weightOf(b.font, b.role), fontSize: size, lineHeight: b.lh, letterSpacing: track, textTransform: upper ? 'uppercase' : 'none', color, textShadow: shadow }
+  const base = { fontFamily: f.name, fontWeight: f.weight, fontSize: size, lineHeight: b.lh, letterSpacing: track, textTransform: upper ? 'uppercase' : 'none', color, textShadow: shadow }
   const cap = capOf(b)
   const word = (w: { text: string; n: number }) => {
     const st = gold.has(w.n) ? { color: GOLD } : {}
@@ -79,7 +79,7 @@ function specBlock(b: SpecBlock, unit: number, gap: number, color: string, shado
 }
 
 // Рукописна літера цього блоку або null: лише заголовок, не рукописним шрифтом, перша літера зі списку CAP_OK
-// З 18.12.2026 рукописної літери немає (Jost скрізь) — старе cap:'hand' у збережених спеках тихо ігнорується
+// З 18.12.2026 рукописної літери немає — старе cap:'hand' у збережених спеках тихо ігнорується
 export const capOf = (_b: SpecBlock): string | null => null
 
 // Прозорий PNG w×h зі спекою Іри; frame — біла рамка, inset — зони інтерфейсу згори/знизу (сторіз)
@@ -108,8 +108,8 @@ export async function specLayer(w: number, h: number, spec: PhotoSpec, frame: nu
 }
 
 // ───────────── Підказка «гортай →» на слайді 1 (сет «Текст на фото = продовження поста», крок В) ─────────────
-// Лише якщо слайдів > 1. По центру, під блоком тексту на відстані GAP (та сама одна відстань, 16 px на 1080), Jost Light, колір і тінь як у тексту.
-// У Jost Light немає символу «→» (satori його мовчки губить), тож стрілку малюємо SVG-лінією — тонкою, під вагу шрифту
+// Лише якщо слайдів > 1. По центру, під блоком тексту на відстані GAP (та сама одна відстань, 16 px на 1080), Montserrat 400, колір і тінь як у тексту.
+// Стрілку малюємо SVG-лінією — тонкою, під вагу шрифту (так було й до гайду, вигляд не міняємо)
 export async function swipeHint(w: number, frame: number, color: 'light' | 'dark'): Promise<{ png: Buffer; w: number; h: number }> {
   const ink = color === 'dark' ? GRAPH : CREAM
   const shadow = color === 'dark' ? 'none' : '0 1px 3px rgba(0,0,0,0.45), 0 2px 18px rgba(0,0,0,0.45)'
@@ -119,7 +119,7 @@ export async function swipeHint(w: number, frame: number, color: 'light' | 'dark
   const sw = Math.max(1.2, size * 0.055)
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${aw}" height="${ah}" viewBox="0 0 ${aw} ${ah}"><path d="M${sw} ${ah / 2}H${aw - sw}M${aw - ah * 0.5} ${sw}L${aw - sw} ${ah / 2}L${aw - ah * 0.5} ${ah - sw}" stroke="${ink}" stroke-width="${sw}" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>`
   const arrow = { type: 'img', props: { width: aw, height: ah, src: `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`, style: { width: aw, height: ah, marginLeft: Math.round(size * 0.45) } } }
-  const f = FONT.jost
+  const f = ROLE.sub
   const W = Math.round(size * 8)
   const H = Math.round(size * 2)
   const root = el('div', { width: W, height: H, display: 'flex', alignItems: 'center', justifyContent: 'center', color: ink }, [

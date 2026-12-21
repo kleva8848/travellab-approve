@@ -1,80 +1,31 @@
 {
-  "_": "ЄДИНЕ ДЖЕРЕЛО ШРИФТІВ TravelLab. Рішення Влада 18.12.2026: Jost Light — єдиний шрифт усюди (апка, пости, обкладинки, відео, водяний знак, сайт). Ієрархія — вагою, розміром і капсом з розрядкою в межах Jost. Редагувати ТІЛЬКИ тут (projects/travellab-brand), далі `node sync.mjs` розкладає копії в апку й сайт.",
-  "family": "Jost",
-  "files": {
-    "300": "Jost-Light",
-    "400": "Jost-Regular",
-    "500": "Jost-Medium",
-    "600": "Jost-SemiBold"
-  },
-  "metrics": {
-    "space": 0.3,
-    "asc": 1.07,
-    "desc": 0.375
+  "_": "ЄДИНЕ ДЖЕРЕЛО ШРИФТІВ TravelLab. З 21.12.2026 — гайд Іри «Quiet Luxury / Full Photo Edition» v1.0 (guide/guide.md): Playfair Display 400 + Playfair Display 700 + Montserrat 400, рівно три файли, інших гарнітур і ваг немає. Замінює «Jost скрізь» (18.12, архів — _archive_jost_2026-12-18/). Редагувати ТІЛЬКИ тут, далі `node sync.mjs` розкладає копії в апку.",
+  "version": "quiet-luxury-1.0",
+  "faces": {
+    "playfair": { "family": "Playfair Display", "weight": 400, "file": "PlayfairDisplay_400Regular", "name": "Playfair", "space": 0.249, "asc": 1.082, "desc": 0.251, "sha256": "861f838d481d28cbbd4793e45dc02f01d04c81e06ed98ab2779ca152ace9f27b" },
+    "playfair-bold": { "family": "Playfair Display", "weight": 700, "file": "PlayfairDisplay_700Bold", "name": "Playfair Bold", "space": 0.233, "asc": 1.082, "desc": 0.251, "sha256": "4f3b87b5aa297eed5e5a48dbd9941356ca0313d4725b02c29a298cb042b7b31b" },
+    "montserrat": { "family": "Montserrat", "weight": 400, "file": "Montserrat_400Regular", "name": "Montserrat", "space": 0.262, "asc": 0.968, "desc": 0.251, "sha256": "ef9cf99f0175bef530b88934bd904fcf56f773cec6fd4dfb8ccaf7ce2bbd395e" }
   },
   "roles": {
-    "display": {
-      "weight": 300,
-      "track": 0,
-      "upper": false,
-      "lh": 1.2,
-      "note": "заголовок / обкладинка / великий рядок"
-    },
-    "sub": {
-      "weight": 400,
-      "track": 0.01,
-      "upper": false,
-      "lh": 1.3,
-      "note": "підзаголовок, підпис, цитата"
-    },
-    "label": {
-      "weight": 500,
-      "track": 0.16,
-      "upper": true,
-      "lh": 1.3,
-      "note": "мітка / надпис зверху / навігація: капс з розрядкою"
-    },
-    "body": {
-      "weight": 300,
-      "track": 0,
-      "upper": false,
-      "lh": 1.5,
-      "note": "основний текст"
-    },
-    "cta": {
-      "weight": 500,
-      "track": 0.2,
-      "upper": true,
-      "lh": 1.3,
-      "note": "заклик / кнопка"
-    }
+    "display": { "face": "playfair", "track": 0, "upper": false, "lh": 1.12, "note": "HOTEL / EMOTION: назва готелю, емоційна фраза (Playfair 400)" },
+    "displayBold": { "face": "playfair-bold", "track": 0, "upper": false, "lh": 1.1, "note": "GUIDE: практичний гід, важливий факт (Playfair 700)" },
+    "label": { "face": "montserrat", "track": 0.13, "upper": true, "lh": 1.25, "note": "рубрика / географія над заголовком: капс, розрядка ≈5 px на 38 px" },
+    "sub": { "face": "montserrat", "track": 0, "upper": false, "lh": 1.3, "note": "пояснення під заголовком, підпис, дата, ціна" },
+    "body": { "face": "montserrat", "track": 0, "upper": false, "lh": 1.5, "note": "основний текст" },
+    "cta": { "face": "montserrat", "track": 0.13, "upper": true, "lh": 1.25, "note": "заклик / кнопка" }
   },
-  "legacyWeights": {
-    "jost": 300,
-    "cormorant": 300,
-    "tenor": 400,
-    "hand": 300
+  "sizes": {
+    "_": "частки ширини кадру (гайд: px на полотні 1080)",
+    "label": 0.035,
+    "hotel": 0.092,
+    "emotion": 0.1,
+    "guide": 0.115,
+    "description": 0.039
   },
-  "legacyNote": "Старі збережені спеки Іри мають font: cormorant | tenor | hand — вони малюються Jost (вага з legacyWeights); рукописної першої літери більше немає.",
-  "forbidden": [
-    "Cormorant",
-    "Tenor",
-    "Marck",
-    "Prata",
-    "Buongiorno",
-    "Nunito",
-    "Playfair",
-    "Montserrat",
-    "Lora",
-    "Georgia"
-  ],
-  "videoRoles": {
-    "hook": "display",
-    "title": "display",
-    "word": "display",
-    "num": "display",
-    "sub": "sub",
-    "label": "label"
-  },
+  "colors": { "light": "#F3EFE5", "dark": "#243B3C", "gradient": "#0B1415" },
+  "legacyFaces": { "jost": "playfair", "cormorant": "playfair", "tenor": "playfair", "hand": "playfair" },
+  "legacyNote": "Старі збережені спеки мають font: jost | cormorant | tenor | hand — заголовок малюється Playfair 400. Надпис зверху (kicker) завжди Montserrat 400 капсом, хоч би що стояло в спеці.",
+  "forbidden": ["Jost", "Manrope", "Cormorant", "Tenor", "Marck", "Prata", "Buongiorno", "Nunito", "Lora", "Georgia"],
+  "videoRoles": { "hook": "display", "title": "display", "word": "displayBold", "num": "display", "sub": "sub", "label": "label" },
   "videoLh": 1.3
 }

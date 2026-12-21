@@ -2,9 +2,9 @@ import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as RPoi
 import { ackRemount, coverMedia, coverPreview, coverTitles, getVideo, markVideoPosted, remountVideo, resendVideo, rewriteVideoCaption, saveCover, saveVideoCaption, sendCover, videoAction, type VideoAction } from '../lib/api'
 import { confirmAction, haptic, isDemo, openTelegram, useBackButton } from '../lib/tg'
 import {
-  COVER_STEP, COVER_Y, COVER_Y_MAX, COVER_Y_MIN, FONT, GOLD, GRID, MOOD, SAFE_BOTTOM, SAFE_TOP, STYLES, VH, VW, WM,
+  COVER_STEP, COVER_Y, COVER_Y_MAX, COVER_Y_MIN, FONT, FONT_KEYS, GOLD, GRID, MOOD, SAFE_BOTTOM, SAFE_TOP, STYLES, VH, VW, WM,
   fmtTitle, lineGap, lineLook, newId, parseTitle, planOf, pubState, remounting, slotLabel, textTimes, wmBox, words,
-  type CoverMedia, type CoverSpec, type FontKey, type LineStyle, type RemountJob, type RemountKind, type ShotSrc, type VideoDraft, type VLine, type VText, type WmKind, type WmPos,
+  type CoverMedia, type CoverSpec, type LineStyle, type RemountJob, type RemountKind, type ShotSrc, type VideoDraft, type VLine, type VText, type WmKind, type WmPos,
 } from '../lib/video'
 import { Center, Spinner } from './ui'
 
@@ -1338,8 +1338,8 @@ function TextEditor({ d, x, onChange, onRemove }: { d: VideoDraft; x: VText; onC
           </div>
           <div className="mt-2 text-[12.5px]" style={{ color: 'var(--hint)' }}>Шрифт:</div>
           <div className="qchips" style={{ marginTop: 4 }}>
-            {(['jost'] as FontKey[]).map((k) => (
-              <button key={k} className={(l.font ?? STYLES[l.style].font) === k ? 'on' : ''} style={{ fontFamily: FONT[k].family, fontWeight: FONT[k].weight }}
+            {FONT_KEYS.map((k) => (
+              <button key={k} className={(l.font && (FONT_KEYS as string[]).includes(l.font) ? l.font : STYLES[l.style].font) === k ? 'on' : ''} style={{ fontFamily: FONT[k].family, fontWeight: FONT[k].weight }}
                 onClick={() => onChange((q) => { q.lines[i].font = k })}>{FONT[k].name}</button>
             ))}
           </div>

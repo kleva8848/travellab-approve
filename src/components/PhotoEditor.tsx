@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEven
 import { photoIdeas, photoPreview, stylePref } from '../lib/api'
 import {
   applyPreset, blockLines, blockLook, CAP, capBox, capLetter, capOf, CREAM, fromStars, GAP, GOLD, GRAPH, keepGold, LH, presetFromSpec, PRESETS, sameSpec, samePreset, SIZE, SPEC_FONT, SPEC_TEXT_MAX,
-  STYLE_HINT, STYLE_KEYS, STYLE_NAME, VEIL_AUTO, VEIL_MAX, WIDTH, words,
+  STYLE_HINT, STYLE_KEYS, STYLE_NAME, TITLE_FONTS, VEIL_AUTO, VEIL_MAX, WIDTH, words,
   type PhotoSpec, type Preset, type SpecBlock, type SpecFont, type SpecFrame, type StyleKey, type VisualStyle,
 } from '../lib/photoSpec'
 import { confirmAction, haptic, isDemo, useBackButton } from '../lib/tg'
@@ -25,7 +25,8 @@ type Props = {
   onSave: (spec: PhotoSpec | null, style?: StyleKey) => Promise<boolean>
 }
 
-const FONTS: SpecFont[] = ['jost']
+// Заголовок — один із трьох шрифтів гайду Іри; надпис зверху — завжди Montserrat капсом (гайд 21.12.2026)
+const KICKER_FONTS: SpecFont[] = ['montserrat']
 const DEBOUNCE_MS = 350
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
 const r4 = (v: number) => Math.round(v * 10000) / 10000
@@ -110,7 +111,8 @@ export function PhotoEditor({ planId, mediaId, slide, photos, busy, onClose, onS
   }
   const addKicker = () => {
     haptic('select')
-    const blocks: SpecBlock[] = [{ role: 'kicker', text: '', font: 'jost', size: 0.026, lh: 1.3, gold: [], cap: 'upper' }, ...spec.blocks]
+    const k = PRESETS.hotel.kicker!
+    const blocks: SpecBlock[] = [{ role: 'kicker', text: '', font: k.font, size: k.size, lh: k.lh, gold: [], cap: 'upper' }, ...spec.blocks]
     set({ blocks })
     setSel(0)
     setEditing(true)
@@ -252,8 +254,8 @@ export function PhotoEditor({ planId, mediaId, slide, photos, busy, onClose, onS
         <div className="card mt-2.5">
           <div className="text-[13px] font-semibold">Шрифт · {label(block).toLowerCase()}</div>
           <div className="qchips" style={{ marginTop: 6 }}>
-            {FONTS.map((f) => (
-              <button key={f} className={block.font === f ? 'on' : ''} style={{ fontFamily: SPEC_FONT[f].family, fontWeight: SPEC_FONT[f].weight, fontSize: f === 'hand' ? 16 : 15 }}
+            {(isTitle ? TITLE_FONTS : KICKER_FONTS).map((f) => (
+              <button key={f} className={(isTitle ? block.font : 'montserrat') === f ? 'on' : ''} style={{ fontFamily: SPEC_FONT[f].family, fontWeight: SPEC_FONT[f].weight, fontSize: f === 'hand' ? 16 : 15 }}
                 onClick={() => { haptic('select'); setBlock(sel, { font: f }) }}>{SPEC_FONT[f].name}</button>
             ))}
             {block.font !== 'hand' && (

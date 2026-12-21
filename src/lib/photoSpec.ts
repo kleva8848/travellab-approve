@@ -3,21 +3,29 @@
 
 import typography from '../../brand/typography.json'
 
-export type SpecFont = 'jost' | 'cormorant' | 'tenor' | 'hand'
+export type SpecFont = 'playfair' | 'playfair-bold' | 'montserrat' | 'jost' | 'cormorant' | 'tenor' | 'hand'
 // cap: 'upper' — капсом; 'hand' — велика рукописна перша літера заголовка (сет 6)
 export type SpecBlock = { role: 'kicker' | 'title'; text: string; font: SpecFont; size: number; lh: number; gold: number[]; cap?: 'upper' | 'hand' | null }
 export type PhotoSpec = { v: 1; x: number; y: number; w: number; veil: number | null; color: 'light' | 'dark'; blocks: SpecBlock[]; source: 'ira' | 'ai' }
 // Розміри файлу, який малює сервер (рамка, зони інтерфейсу сторіз) — DOM-прев'ю будуємо в тих самих пікселях і масштабуємо
 export type SpecFrame = { w: number; h: number; pad: number; inset: number }
 
-// ЄДИНЕ ДЖЕРЕЛО — brand/typography.json (копія projects/travellab-brand). Jost Light усюди (рішення Влада 18.12.2026);
-// ключі cormorant / tenor / hand — лише для старих збережених спек, малюються Jost
-export const SPEC_FONT: Record<SpecFont, { name: string; family: string; weight: number; space: number; script: boolean; asc: number; desc: number }> = Object.fromEntries(
-  (Object.keys(typography.legacyWeights) as SpecFont[]).map((k) => [k, { name: 'Jost Light', family: `"${typography.family}", sans-serif`, weight: typography.legacyWeights[k], space: typography.metrics.space, script: false, asc: typography.metrics.asc, desc: typography.metrics.desc }]),
+// ЄДИНЕ ДЖЕРЕЛО — brand/typography.json (копія projects/travellab-brand). Гайд Іри «Quiet Luxury» v1.0 (21.12.2026):
+// заголовок — Playfair Display 400 / 700, надпис зверху — Montserrat 400 капсом. Старі ключі jost / cormorant / tenor / hand — Playfair 400.
+// Копія FONT / fontOf з server/typo.ts
+type Face = keyof typeof typography.faces
+type FontInfo = { name: string; family: string; weight: number; space: number; script: boolean; asc: number; desc: number }
+const face = (k: Face): FontInfo => {
+  const f = typography.faces[k]
+  return { name: f.name, family: `"${f.family}", ${f.family === 'Montserrat' ? 'sans-serif' : 'serif'}`, weight: f.weight, space: f.space, script: false, asc: f.asc, desc: f.desc }
+}
+export const SPEC_FONT: Record<SpecFont, FontInfo> = Object.fromEntries(
+  [...(Object.keys(typography.faces) as Face[]).map((k) => [k, face(k)]), ...Object.keys(typography.legacyFaces).map((k) => [k, face('playfair')])],
 ) as never
-// Ієрархія вагою — копія weightOf з server/typo.ts: надпис зверху — label (Medium), заголовок — display (Light)
-export const weightOf = (font: SpecFont, role: 'kicker' | 'title') =>
-  font === 'jost' ? (role === 'kicker' ? typography.roles.label.weight : typography.roles.display.weight) : (SPEC_FONT[font] ?? SPEC_FONT.jost).weight
+// Шрифти, які Іра може обрати для заголовка (у такому порядку в редакторі)
+export const TITLE_FONTS: SpecFont[] = ['playfair', 'playfair-bold', 'montserrat']
+export const fontOf = (font: SpecFont, role: 'kicker' | 'title'): FontInfo => (role === 'kicker' ? face(typography.roles.label.face as Face) : SPEC_FONT[font] ?? SPEC_FONT.playfair)
+export const weightOf = (font: SpecFont, role: 'kicker' | 'title') => fontOf(font, role).weight
 
 // Рукописна велика літера — копія CAP / CAP_OK / capBox з server/typo.ts
 export const CAP = { font: 'hand' as SpecFont, scale: 2, drop: 0.42, kern: 0.03 }
@@ -29,16 +37,16 @@ export const capLetter = (text: string) => {
 // З 18.12.2026 рукописної літери немає — старе cap:'hand' ігнорується (копія server/typo.ts)
 export const capOf = (_b: SpecBlock): string | null => null
 export function capBox(titleFont: SpecFont, size: number, lh: number) {
-  const t = SPEC_FONT[titleFont] ?? SPEC_FONT.jost
+  const t = SPEC_FONT[titleFont] ?? SPEC_FONT.playfair
   const c = SPEC_FONT[CAP.font]
   const cs = Math.round(size * CAP.scale)
   const mt = Math.round(((lh - t.asc - t.desc) / 2 + t.asc) * size + CAP.drop * size - ((1 - c.asc - c.desc) / 2 + c.asc) * cs)
   return { size: cs, mt, mb: Math.round(size * lh) - mt - cs, mr: Math.round(CAP.kern * size) }
 }
-export const CREAM = '#F3EBDD'
-export const GRAPH = '#2F2B27'
+export const CREAM = typography.colors.light
+export const GRAPH = typography.colors.dark
 export const GOLD = '#C9B27C'
-export const TRACK_UPPER = 0.16
+export const TRACK_UPPER = typography.roles.label.track
 export const GAP = 16 / 1080
 export const SPEC_TEXT_MAX = 140
 
@@ -62,7 +70,7 @@ export function blockLines(text: string): (Word[][] | null)[] {
     const groups: Word[][] = []
     let cur: Word[] = []
     ws.forEach((w, i) => {
-      cur.push({ text: w.replace(/(\d)([–—-])(\d)/g, '$1$2⁠$3'), n: ++n })
+      cur.push({ text: w, n: ++n })
       if (!(/^\p{L}{1,2}$/u.test(w) && i < ws.length - 1)) { groups.push(cur); cur = [] }
     })
     if (cur.length) groups.push(cur)
@@ -72,7 +80,7 @@ export function blockLines(text: string): (Word[][] | null)[] {
 
 // Кегль / розрядка / відступ між словами в пікселях файлу
 export function blockLook(b: SpecBlock, f: SpecFrame) {
-  const font = { ...(SPEC_FONT[b.font] ?? SPEC_FONT.jost), weight: weightOf(b.font, b.role) }
+  const font = fontOf(b.font, b.role)
   const size = Math.max(8, Math.round(b.size * (f.w - 2 * f.pad)))
   const upper = !font.script && b.cap === 'upper'
   const track = upper ? TRACK_UPPER * size : 0
@@ -95,33 +103,26 @@ export const sameSpec = (a: PhotoSpec | null, b: PhotoSpec | null) => JSON.strin
 
 // ───────────── Шрифтові пари (сет 6) — копія PRESETS з server/presets.ts ─────────────
 // Сервер віддає діючі пресети (з «Запам'ятати для всіх») у photo_preview; ці — стандартні (демо і запасний варіант)
-export type StyleKey = 'hotel' | 'thought' | 'minimal'
+export type StyleKey = 'hotel' | 'thought' | 'guide' | 'minimal'
 export type VisualStyle = StyleKey | 'classic'
 export type Look = { font: SpecFont; size: number; lh: number; cap: 'upper' | 'hand' | null }
 export type Preset = { kicker: Look | null; title: Look; caption: Look }
-export const STYLE_KEYS: StyleKey[] = ['hotel', 'thought', 'minimal']
-export const STYLE_NAME: Record<StyleKey, string> = { hotel: 'Готель', thought: 'Думка', minimal: 'Мінімал' }
+export const STYLE_KEYS: StyleKey[] = ['hotel', 'thought', 'guide', 'minimal']
+export const STYLE_NAME: Record<StyleKey, string> = { hotel: 'Готель', thought: 'Емоція', guide: 'Гід', minimal: 'Мінімал' }
 export const STYLE_HINT: Record<StyleKey, string> = {
-  hotel: 'Jost Light: надпис зверху + заголовок. Готель, трансфер, ціни',
-  thought: 'Jost Light: надпис зверху + заголовок. Досвід, сім’я, думки',
-  minimal: 'Лише заголовок, без надпису зверху. Атмосферні фото',
+  hotel: 'Playfair: назва готелю, над нею країна (Montserrat капсом)',
+  thought: 'Playfair: одна емоційна фраза, рубрика за потреби',
+  guide: 'Playfair Bold: практичний гід, порада, важливий факт',
+  minimal: 'Лише заголовок Playfair, без рубрики. Атмосферні фото',
 }
+const S = typography.sizes
+const KICKER: Look = { font: 'montserrat', size: S.label, lh: typography.roles.label.lh, cap: 'upper' }
+const CAPTION: Look = { font: 'montserrat', size: S.description, lh: typography.roles.sub.lh, cap: null }
 export const PRESETS: Record<StyleKey, Preset> = {
-  hotel: {
-    kicker: { font: 'jost', size: 0.026, lh: 1.3, cap: 'upper' },
-    title: { font: 'jost', size: 0.058, lh: 1.22, cap: null },
-    caption: { font: 'jost', size: 0.043, lh: 1.22, cap: null },
-  },
-  thought: {
-    kicker: { font: 'jost', size: 0.026, lh: 1.3, cap: 'upper' },
-    title: { font: 'jost', size: 0.062, lh: 1.2, cap: null },
-    caption: { font: 'jost', size: 0.046, lh: 1.2, cap: null },
-  },
-  minimal: {
-    kicker: null,
-    title: { font: 'jost', size: 0.056, lh: 1.22, cap: null },
-    caption: { font: 'jost', size: 0.044, lh: 1.22, cap: null },
-  },
+  hotel: { kicker: KICKER, title: { font: 'playfair', size: S.hotel, lh: 1.12, cap: null }, caption: CAPTION },
+  thought: { kicker: KICKER, title: { font: 'playfair', size: S.emotion, lh: 1.08, cap: null }, caption: CAPTION },
+  guide: { kicker: KICKER, title: { font: 'playfair-bold', size: S.guide, lh: 1.08, cap: null }, caption: CAPTION },
+  minimal: { kicker: null, title: { font: 'playfair', size: S.hotel, lh: 1.12, cap: null }, caption: CAPTION },
 }
 
 // Довгий заголовок обкладинки — трохи дрібніше (як agentSpec у server/render.ts)
@@ -149,7 +150,7 @@ export function presetFromSpec(spec: PhotoSpec, cur: Preset): Preset {
   return {
     kicker: k ? { font: k.font, size: k.size, lh: k.lh, cap: k.cap === 'upper' ? 'upper' : null } : null,
     title: { font: t.font, size, lh: t.lh, cap: t.cap ?? null },
-    caption: { font: t.font, size: r4(cur.caption.size * (size / cur.title.size)), lh: t.lh, cap: null },
+    caption: { ...cur.caption, size: r4(cur.caption.size * (size / cur.title.size)) },
   }
 }
 

@@ -1,15 +1,14 @@
 import { db } from './http.js'
-import { FONT, type SpecFont } from './typo.js'
+import { FONT, TYPO, type SpecFont } from './typo.js'
 
 // Шрифтові пари для тексту агента на фото (сет 6, голосові Іри 20.11: «все одним шрифтом, рукописних літер нема»).
-// Рішення Іри 07.12.2026: усі пресети — Jost Light, без рукописної літери (раніше була інша пара + рукопис). Мінімал — лише заголовок, без надпису зверху (атмосферні фото говорять самі).
 // Пресет обирає код за рубрикою (порт pickVisualStyle з PostGenerator_src/prompt.js) і запам'ятовує в render_params.visual_style,
 // тож пари чергуються самі разом із рубриками тижня. Іра може змінити стиль поста в редакторі (обкладинка) і «Запам'ятати для всіх»
 // (render_prefs, scope global, key style:<назва>) — тоді так виглядатимуть усі пости цього стилю, крім тих, де текст її власний.
 // Ті самі пресети — у src/lib/photoSpec.ts (PRESETS): міняєш тут — міняй там.
 
-export type StyleKey = 'hotel' | 'thought' | 'minimal'
-export const STYLE_KEYS: StyleKey[] = ['hotel', 'thought', 'minimal']
+export type StyleKey = 'hotel' | 'thought' | 'guide' | 'minimal'
+export const STYLE_KEYS: StyleKey[] = ['hotel', 'thought', 'guide', 'minimal']
 // 'classic' — вигляд до сету 6 (старий textLayer): пости, які Іра вже затвердила / виклала, не змінюються
 export type VisualStyle = StyleKey | 'classic'
 
@@ -17,30 +16,26 @@ export type Look = { font: SpecFont; size: number; lh: number; cap: 'upper' | 'h
 // kicker — надпис зверху (Країна · Готель) на обкладинці, null — не показуємо; title — заголовок обкладинки; caption — підписи фото 2–10
 export type Preset = { kicker: Look | null; title: Look; caption: Look }
 
+// Гайд Іри «Quiet Luxury» v1.0 (21.12.2026), типи поста → пресети:
+// hotel = HOTEL (назва готелю, Playfair 400), thought = EMOTION (одна фраза, Playfair 400), guide = GUIDE (практичний гід, Playfair 700),
+// minimal = лише заголовок без рубрики. Надпис зверху і підписи фото 2–10 — Montserrat 400. Розміри — гайд (px на 1080) / ширина кадру.
+const S = TYPO.sizes
+const KICKER: Look = { font: 'montserrat', size: S.label, lh: TYPO.roles.label.lh, cap: 'upper' }
+const CAPTION: Look = { font: 'montserrat', size: S.description, lh: TYPO.roles.sub.lh, cap: null }
 export const PRESETS: Record<StyleKey, Preset> = {
-  hotel: {
-    kicker: { font: 'jost', size: 0.026, lh: 1.3, cap: 'upper' },
-    title: { font: 'jost', size: 0.058, lh: 1.22, cap: null },
-    caption: { font: 'jost', size: 0.043, lh: 1.22, cap: null },
-  },
-  thought: {
-    kicker: { font: 'jost', size: 0.026, lh: 1.3, cap: 'upper' },
-    title: { font: 'jost', size: 0.062, lh: 1.2, cap: null },
-    caption: { font: 'jost', size: 0.046, lh: 1.2, cap: null },
-  },
-  minimal: {
-    kicker: null,
-    title: { font: 'jost', size: 0.056, lh: 1.22, cap: null },
-    caption: { font: 'jost', size: 0.044, lh: 1.22, cap: null },
-  },
+  hotel: { kicker: KICKER, title: { font: 'playfair', size: S.hotel, lh: 1.12, cap: null }, caption: CAPTION },
+  thought: { kicker: KICKER, title: { font: 'playfair', size: S.emotion, lh: 1.08, cap: null }, caption: CAPTION },
+  guide: { kicker: KICKER, title: { font: 'playfair-bold', size: S.guide, lh: 1.08, cap: null }, caption: CAPTION },
+  minimal: { kicker: null, title: { font: 'playfair', size: S.hotel, lh: 1.12, cap: null }, caption: CAPTION },
 }
 
 // Рубрика → стиль. Порядок як у pickVisualStyle: явний вибір → рубрика → є готель → думка
 export function pickStyle(pillar: string | null | undefined, hasHotel: boolean): StyleKey {
   const p = String(pillar ?? '').toLowerCase()
   if (/atmos|атмосф|minimal|мінімал/.test(p)) return 'minimal'
-  if (/personal|family|inspir|story|behind|expert|особист|натхнен|сім/.test(p)) return 'thought'
-  if (/hotel|insider|offer|unusual|готел|transfer|трансфер|useful|info|корисн|logist/.test(p)) return 'hotel'
+  if (/expert|guide|useful|info|корисн|logist|transfer|трансфер|гід|порад|сезон|бюджет/.test(p)) return 'guide'
+  if (/personal|family|inspir|story|behind|особист|натхнен|сім/.test(p)) return 'thought'
+  if (/hotel|insider|offer|unusual|готел/.test(p)) return 'hotel'
   return hasHotel ? 'hotel' : 'thought'
 }
 
@@ -71,6 +66,9 @@ export async function loadPresets(): Promise<Record<StyleKey, Preset>> {
   if (r.error) return out
   for (const row of r.data ?? []) {
     const k = String(row.key).slice('style:'.length)
+    // «Запам'ятати для всіх» до гайду 21.12.2026 (шрифт jost / cormorant / tenor) — не застосовуємо: інакше старі розміри перекриють гайд
+    const tf = (row.value as { title?: { font?: string } } | null)?.title?.font
+    if (!tf || !(tf in TYPO.faces)) continue
     if (isStyle(k)) out[k] = cleanPreset(row.value, PRESETS[k])
   }
   return out

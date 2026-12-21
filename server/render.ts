@@ -23,8 +23,8 @@ const TG_VIDEO_LONG = 1280 // відео в Telegram: довга сторона 
 // Сторіз 9:16 (той самий стиль). Згори й знизу Instagram кладе аватар і поле відповіді — текст відсуваємо на ~9% висоти
 const STORY = { w: 1080, h: 1920 }
 const STORY_SAFE = 0.09
-// Версія оформлення в назві файлу: змінили вигляд (r2 — підписи на кожному фото каруселі; r3 — вуаль під текстом за яскравістю; r4 — без розриву «2–4» і висячих «у», «на»; r7 — Jost скрізь, 18.12.2026) → старі готові фото не беремо з кешу
-const REV = 'r7'
+// Версія оформлення в назві файлу: змінили вигляд (r2 — підписи на кожному фото каруселі; r3 — вуаль під текстом за яскравістю; r4 — без розриву «2–4» і висячих «у», «на»; r7 — один шрифт скрізь, 18.12.2026; r8 — гайд Іри Playfair + Montserrat, 21.12.2026) → старі готові фото не беремо з кешу
+const REV = 'r8'
 
 // Ручні правки Іри до конкретного фото (чипи під фото) — render_params.photo_edits[media_id]
 // text: 'on' — Іра повернула напис («поверни напис»): є навіть на пості без напису за брендбуком і не прибирається через читабельність
@@ -1005,9 +1005,12 @@ export async function specFromAgent(b: Base, t: (PhotoText & { zone_hint?: strin
   const zone = await calmZone(await sharp(b.crop, { raw: { width: b.iw, height: b.ih, channels: 3 } }).png().toBuffer(), edit.text === 'top' || edit.text === 'bottom' ? edit.text : t?.zone_hint)
   const mul = edit.size === 'bigger' ? 1.2 : edit.size === 'smaller' ? 0.85 : 1
   const title = t?.title ?? ''
+  // Вигляд — пресет «Готель» з гайду Іри (Playfair 400 + Montserrat); підпис фото 2–10 — Montserrat
+  const H = PRESETS.hotel
+  const L = t?.small ? H.caption : H.title
   const blocks: SpecBlock[] = [
-    ...(first || t?.kicker ? [{ role: 'kicker' as const, text: t?.kicker ?? '', font: 'jost' as const, size: 0.026, lh: 1.3, gold: [], cap: 'upper' as const }] : []),
-    { role: 'title', text: title, font: 'jost', size: Math.round((t?.small ? 0.044 : title.length > 34 ? 0.05 : 0.058) * mul * 10000) / 10000, lh: 1.22, gold: [], cap: null },
+    ...(first || t?.kicker ? [{ role: 'kicker' as const, text: t?.kicker ?? '', font: H.kicker!.font, size: H.kicker!.size, lh: H.kicker!.lh, gold: [], cap: 'upper' as const }] : []),
+    { role: 'title', text: title, font: L.font, size: Math.round(L.size * (!t?.small && title.length > 34 ? 0.853 : 1) * mul * 10000) / 10000, lh: L.lh, gold: [], cap: null },
   ]
   const side = edit.width === 'wide' ? 0.035 : edit.width === 'narrow' ? 0.18 : 0.09
   const spec: PhotoSpec = { v: 1, x: 0.5, y: zone.zone === 'top' ? 0.18 : 0.82, w: Math.round((1 - 2 * side) * 1000) / 1000, veil: null, color: zone.text, blocks, source: 'ai' }

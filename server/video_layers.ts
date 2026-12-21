@@ -19,24 +19,22 @@ const FADE = 0.45
 const SUB_FADE = 0.12   // субтитри голосу (сет 6) — швидко, щоб встигали за мовою
 
 const STYLES: Record<string, { font: string; size: number; gold: boolean; gap: number; track: number; upper: boolean }> = {
-  hook: { font: 'jost', size: 76, gold: false, gap: 14, track: 0, upper: false },
-  title: { font: 'jost', size: 64, gold: false, gap: 12, track: 0, upper: false },
-  word: { font: 'jost', size: 108, gold: false, gap: 10, track: 6, upper: false },
-  num: { font: 'jost', size: 110, gold: true, gap: 6, track: 4, upper: false },
-  sub: { font: 'jost', size: 46, gold: false, gap: 12, track: 1, upper: false },
-  label: { font: 'jost', size: 38, gold: true, gap: 10, track: 7, upper: true },
+  hook: { font: 'playfair', size: 76, gold: false, gap: 14, track: 0, upper: false },
+  title: { font: 'playfair', size: 64, gold: false, gap: 12, track: 0, upper: false },
+  word: { font: 'playfair-bold', size: 108, gold: false, gap: 10, track: 0, upper: false },
+  num: { font: 'playfair', size: 110, gold: true, gap: 6, track: 0, upper: false },
+  sub: { font: 'montserrat', size: 46, gold: false, gap: 12, track: 0, upper: false },
+  label: { font: 'montserrat', size: 38, gold: true, gap: 10, track: 5, upper: true },
 }
-// Шрифт — лише Jost (brand/typography.json). Ключі cormorant / tenor / hand лишились для старих збережених планів — усі малюються Jost.
-// Вага рядка — за роллю стилю (typography.videoRoles): заголовок Light, підпис Regular, мітка Medium капсом з розрядкою
+// Шрифти — гайд Іри (brand/typography.json, 21.12.2026): заголовки Playfair Display 400 / 700, підпис і мітка Montserrat 400.
+// Шрифт рядка за замовчуванням — за стилем; Іра може обрати інший з трьох (VLine.font). Старі ключі jost / cormorant / tenor / hand
+// у збережених планах ігноруються — рядок малюється шрифтом свого стилю
+type Face = keyof typeof typography.faces
 const FONT: Record<string, { name: string; weight: number; lh: number; scale: number; script: boolean; asc: number; desc: number }> = Object.fromEntries(
-  Object.entries(typography.legacyWeights).map(([k, w]) => [k, { name: typography.family, weight: w, lh: typography.videoLh, scale: 1, script: false, asc: typography.metrics.asc, desc: typography.metrics.desc }]),
+  (Object.keys(typography.faces) as Face[]).map((k) => { const f = typography.faces[k]; return [k, { name: f.family, weight: f.weight, lh: typography.videoLh, scale: 1, script: false, asc: f.asc, desc: f.desc }] }),
 )
-const styleWeight = (style: string, fallback: number) => {
-  const role = (typography.videoRoles as Record<string, keyof typeof typography.roles>)[style]
-  return role ? typography.roles[role].weight : fallback
-}
-// Рукописної літери немає (Jost скрізь): CAP_OK порожній, cap:'hand' у старих планах ігнорується
-const CAP = { font: 'jost', scale: 2, drop: 0.42, kern: 0.03 }
+// Рукописної літери немає (з 18.12.2026): CAP_OK порожній, cap:'hand' у старих планах ігнорується
+const CAP = { font: 'playfair', scale: 2, drop: 0.42, kern: 0.03 }
 const CAP_OK = new Set<string>()
 function capBox(f: (typeof FONT)[string], size: number, lh: number) {
   const c = FONT[CAP.font]
@@ -52,9 +50,9 @@ const dir = (sub: string) => {
   return existsSync(cwd) ? `${cwd}/` : fileURLToPath(new URL(`./${sub}/`, import.meta.url))
 }
 
-let fonts: { name: string; data: Buffer; weight: 300 | 400 | 500 | 600; style: 'normal' }[] | null = null
+let fonts: { name: string; data: Buffer; weight: 400 | 700; style: 'normal' }[] | null = null
 function loadFonts() {
-  fonts ??= Object.entries(typography.files).map(([w, file]) => ({ name: typography.family, data: readFileSync(`${dir('fonts')}${file}.ttf`), weight: Number(w) as 300 | 400 | 500 | 600, style: 'normal' as const }))
+  fonts ??= Object.values(typography.faces).map((f) => ({ name: f.family, data: readFileSync(`${dir('fonts')}${f.file}.ttf`), weight: f.weight as 400 | 700, style: 'normal' as const }))
   return fonts
 }
 
@@ -113,7 +111,7 @@ function line(l: VLine, gap: number): El {
   const words = l.text.split(/[^\S\u00A0]+/).filter(Boolean)
   const base = {
     marginTop: gap, width: Math.min(l.maxW ?? 900, 900),
-    fontFamily: f.name, fontWeight: styleWeight(l.style, f.weight), fontSize: size, lineHeight: f.lh, letterSpacing: track,
+    fontFamily: f.name, fontWeight: f.weight, fontSize: size, lineHeight: f.lh, letterSpacing: track,
     textTransform: !f.script && st.upper ? 'uppercase' : 'none', color: st.gold ? GOLD : '#fff',
     textShadow: '0 4px 7px rgba(0,0,0,0.75)',
   }
@@ -229,7 +227,7 @@ export async function videoLayers(plan: Plan, shots: Shot[], dur: number): Promi
 // Обкладинка (сет 1, обкладинки): чистий кадр 1080×1920 + kicker + заголовок (*золоте* слово) + знак → JPEG.
 // Текст — той самий textPng, що в шарах відео; блок по центру на y (за замовчуванням COVER_Y — центральна зона, щоб сітка профілю 3:4 не зрізала).
 // y Іра посуває в апці (сет 2: на деяких кадрах текст лягає на обличчя) — у межах COVER_Y_MIN…MAX, тобто в сітці 4:5 (y 285–1635)
-// font / cap (сет 6) — та сама шрифтова пара, що на фото постів: усе Jost. Без них — як було
+// font / cap (сет 6) — старі поля, ігноруються: заголовок — Playfair, мітка — Montserrat (гайд Іри 21.12.2026)
 export type CoverSpec = { kicker?: string; title: string; y?: number; wm?: { kind: string; pos: string; color: string }; font?: 'cormorant' | 'tenor'; cap?: 'hand' | null }
 export const COVER_Y = 1180   // нижче за обличчя в центрі кадру, але в зоні сітки профілю 3:4 (y 240–1680)
 export const COVER_Y_MIN = 580
@@ -243,7 +241,7 @@ export async function coverJpeg(bg: Buffer, spec: CoverSpec, width?: number): Pr
     .map((w, i, a) => w + (i === a.length - 1 ? '' : /^\p{L}{1,2}$/u.test(w) ? '\u00A0' : ' ')).join('')
   const lines: VLine[] = []
   if (spec.kicker?.trim()) lines.push({ text: clean(spec.kicker.trim()), style: 'label', gold: [] })
-  if (spec.title?.trim()) lines.push({ text: clean(spec.title.trim()), style: 'hook', gold: goldIdx(spec.title.trim()), ...(spec.font === 'tenor' ? { font: 'tenor' } : {}) })
+  if (spec.title?.trim()) lines.push({ text: clean(spec.title.trim()), style: 'hook', gold: goldIdx(spec.title.trim()) })
   const layers: OverlayOptions[] = []
   const y = Math.max(COVER_Y_MIN, Math.min(COVER_Y_MAX, Math.round(Number(spec.y ?? COVER_Y)) || COVER_Y))
   if (lines.length) layers.push({ input: await textPng({ id: 'cover', from: 0, to: 0, y: 0, scrim: 0.42, lines } as VText, y) })

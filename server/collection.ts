@@ -1,12 +1,12 @@
 import satori from 'satori'
 import sharp, { type OverlayOptions } from 'sharp'
-import { CREAM, el, GAP, loadFonts, TYPO, typo, type El } from './typo.js'
+import { CREAM, el, GAP, loadFonts, ROLE, typo, type El } from './typo.js'
 import { addWatermark, type WmKind } from './watermark.js'
 
 // Сет K (19.12.2026): пост-підбірка за референсом Іри (@royal.seasons, vault Assets/ref_collection_royal_seasons_2026-12-19):
 //  · обкладинка — одне фото на весь кадр, по центру велика тонка цифра (кількість пунктів), під нею тема капсом і (необов'язково) підрядок;
 //  · слайд на пункт — сітка 2×2 з чотирьох фото ОДНОГО готелю / напрямку без відступів, по центру лише назва.
-// Фіналу немає; знак wm1 дрібно на кожному слайді (рішення Влада 19.12). Біла рамка 30/1080 і Jost-ролі — як у решти постів,
+// Фіналу немає; знак wm1 дрібно на кожному слайді (рішення Влада 19.12). Біла рамка 30/1080 і ролі шрифтів (гайд Іри: Playfair + Montserrat) — як у решти постів,
 // щоб стрічка лишалась однією системою: цифра = display Light, тема = label Medium капсом з розрядкою, назва й підрядок = sub Regular.
 // Фото менше 4: 3 → одне широке зверху + два знизу, 2 → два одне над одним, 1 → на весь кадр, 0 → темний фон з назвою.
 
@@ -41,21 +41,21 @@ function centreVeil(w: number, h: number, strength: number): Buffer {
 
 async function textPng(t: CollectionText, inner: number): Promise<Buffer> {
   const gap = Math.round(W * GAP)
-  const R = TYPO.roles
+  const R = ROLE
   const kids: El[] = []
   if (t.kind === 'cover') {
-    kids.push(el('div', { fontFamily: TYPO.family, fontWeight: R.display.weight, fontSize: Math.round(inner * 0.34), lineHeight: 1, textShadow: SHADOW }, String(t.num)))
+    kids.push(el('div', { fontFamily: R.display.name, fontWeight: R.display.weight, fontSize: Math.round(inner * 0.34), lineHeight: 1, textShadow: SHADOW }, String(t.num)))
     kids.push(el('div', { height: gap, width: 1 }))
     kids.push(el('div', {
-      fontFamily: TYPO.family, fontWeight: R.label.weight, fontSize: Math.round(inner * (t.title.length > 30 ? 0.036 : 0.044)), lineHeight: R.label.lh,
+      fontFamily: R.label.name, fontWeight: R.label.weight, fontSize: Math.round(inner * (t.title.length > 30 ? 0.036 : 0.044)), lineHeight: R.label.lh,
       letterSpacing: `${R.label.track}em`, textTransform: 'uppercase', textShadow: SHADOW, whiteSpace: 'pre-line',
     }, typo(t.title)))
     if (t.sub) {
       kids.push(el('div', { height: gap, width: 1 }))
-      kids.push(el('div', { fontFamily: TYPO.family, fontWeight: R.sub.weight, fontSize: Math.round(inner * 0.032), lineHeight: R.sub.lh, textShadow: SHADOW, whiteSpace: 'pre-line' }, typo(t.sub)))
+      kids.push(el('div', { fontFamily: R.sub.name, fontWeight: R.sub.weight, fontSize: Math.round(inner * 0.032), lineHeight: R.sub.lh, textShadow: SHADOW, whiteSpace: 'pre-line' }, typo(t.sub)))
     }
   } else {
-    kids.push(el('div', { fontFamily: TYPO.family, fontWeight: R.sub.weight, fontSize: Math.round(inner * (t.name.length > 26 ? 0.044 : 0.052)), lineHeight: R.sub.lh, textShadow: SHADOW, whiteSpace: 'pre-line' }, typo(t.name)))
+    kids.push(el('div', { fontFamily: R.display.name, fontWeight: R.display.weight, fontSize: Math.round(inner * (t.name.length > 26 ? 0.05 : 0.06)), lineHeight: R.display.lh, textShadow: SHADOW, whiteSpace: 'pre-line' }, typo(t.name)))
   }
   const side = Math.round(W * FRAME + inner * 0.1)
   const root = el('div', {
