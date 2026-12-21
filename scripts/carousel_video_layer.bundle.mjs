@@ -6,7 +6,7 @@ import { mkdirSync, readFileSync as readFileSync3, writeFileSync } from "node:fs
 import { join as join3 } from "node:path";
 
 // server/render.ts
-import sharp6 from "sharp";
+import sharp7 from "sharp";
 
 // server/auth.ts
 var MAX_AGE_SEC = 24 * 60 * 60;
@@ -595,7 +595,12 @@ async function addWatermark(img, k, textZone, pad, inset = 0, layerOnly = false)
 
 // server/collection.ts
 import satori3 from "satori";
+import sharp6 from "sharp";
+
+// server/phash.ts
 import sharp5 from "sharp";
+
+// server/collection.ts
 var FRAME = 30 / 1080;
 
 // server/render.ts
@@ -605,9 +610,9 @@ var TG_LONG = 1600;
 var TG_VIDEO_LONG = 1280;
 var STORY = { w: 1080, h: 1920 };
 var STORY_SAFE = 0.09;
-var CROP = { centre: sharp6.gravity.centre, north: sharp6.gravity.north, south: sharp6.gravity.south };
+var CROP = { centre: sharp7.gravity.centre, north: sharp7.gravity.north, south: sharp7.gravity.south };
 async function base(src, platform, edit = {}, video = false) {
-  const { data, info } = await sharp6(src).rotate().toBuffer({ resolveWithObject: true });
+  const { data, info } = await sharp7(src).rotate().toBuffer({ resolveWithObject: true });
   let w = FEED.w;
   let h = FEED.h;
   if (platform === "telegram") {
@@ -627,8 +632,8 @@ async function base(src, platform, edit = {}, video = false) {
   const pad = Math.round((platform === "telegram" ? Math.max(w, h) : w) * FRAME2);
   const iw = w - 2 * pad;
   const ih = h - 2 * pad;
-  const position = edit.crop ? CROP[edit.crop] : sharp6.strategy.attention;
-  const crop = await sharp6(data).resize(iw, ih, { fit: "cover", position }).removeAlpha().toColourspace("srgb").raw().toBuffer();
+  const position = edit.crop ? CROP[edit.crop] : sharp7.strategy.attention;
+  const crop = await sharp7(data).resize(iw, ih, { fit: "cover", position }).removeAlpha().toColourspace("srgb").raw().toBuffer();
   return { w, h, pad, inset, iw, ih, crop };
 }
 async function videoSlideLayers(poster, platform, params = {}) {
@@ -660,7 +665,7 @@ async function videoSlideLayers(poster, platform, params = {}) {
     band = layer ? await textBand(layer, w, h, pad) : null;
     adj = { veil: edit.veil, bright: edit.bright };
   } else {
-    zone = text?.title ? await calmZone(await sharp6(crop, { raw: { width: iw, height: ih, channels: 3 } }).png().toBuffer(), hint) : null;
+    zone = text?.title ? await calmZone(await sharp7(crop, { raw: { width: iw, height: ih, channels: 3 } }).png().toBuffer(), hint) : null;
     layer = zone && text ? await textLayer(w, h, text, zone, pad, inset, { size: edit.size, width: edit.width }) : null;
     if (params.swipe && zone) layer = await withSwipe(layer, w, h, pad, inset, zone.text);
     band = layer ? await textBand(layer, w, h, pad) : null;
@@ -683,9 +688,9 @@ async function videoSlideLayers(poster, platform, params = {}) {
       v[o + 3] = a;
     }
   }
-  const veil = await sharp6(v, { raw: { width: w, height: h, channels: 4 } }).png().toBuffer();
-  let img = sharp6(toned, { raw: { width: iw, height: ih, channels: 3 } }).extend({ top: pad, bottom: pad, left: pad, right: pad, background: "#ffffff" });
-  if (layer) img = sharp6(await img.png().toBuffer()).composite([{ input: layer }]);
+  const veil = await sharp7(v, { raw: { width: w, height: h, channels: 4 } }).png().toBuffer();
+  let img = sharp7(toned, { raw: { width: iw, height: ih, channels: 3 } }).extend({ top: pad, bottom: pad, left: pad, right: pad, background: "#ffffff" });
+  if (layer) img = sharp7(await img.png().toBuffer()).composite([{ input: layer }]);
   const shot = await img.png().toBuffer();
   const wmLayer = params.wm ? await addWatermark(shot, params.wm, zone?.zone ?? null, pad, inset, true) : null;
   const f = Buffer.alloc(w * h * 4, 255);
@@ -693,9 +698,9 @@ async function videoSlideLayers(poster, platform, params = {}) {
   const overlays = [];
   if (layer) overlays.push({ input: layer });
   if (wmLayer) overlays.push({ input: wmLayer });
-  const frameImg = sharp6(f, { raw: { width: w, height: h, channels: 4 } });
-  const frame = await (overlays.length ? sharp6(await frameImg.png().toBuffer()).composite(overlays) : frameImg).png().toBuffer();
-  const preview = await sharp6(shot).composite(wmLayer ? [{ input: wmLayer }] : []).jpeg({ quality: 92 }).toBuffer();
+  const frameImg = sharp7(f, { raw: { width: w, height: h, channels: 4 } });
+  const frame = await (overlays.length ? sharp7(await frameImg.png().toBuffer()).composite(overlays) : frameImg).png().toBuffer();
+  const preview = await sharp7(shot).composite(wmLayer ? [{ input: wmLayer }] : []).jpeg({ quality: 92 }).toBuffer();
   return { frame, veil, geo: { w, h, pad, iw, ih, crop: edit.crop }, preview };
 }
 async function withSwipe(layer, w, h, pad, inset, color) {
@@ -707,14 +712,14 @@ async function withSwipe(layer, w, h, pad, inset, color) {
   let top = r2.y1 + gap;
   if (top + hint.h > h - pad - inset - Math.round(h * 0.03)) top = r2.y0 - gap - hint.h;
   top = Math.max(pad + inset, top);
-  return sharp6(layer).composite([{ input: hint.png, left: Math.round((w - hint.w) / 2), top }]).png().toBuffer();
+  return sharp7(layer).composite([{ input: hint.png, left: Math.round((w - hint.w) / 2), top }]).png().toBuffer();
 }
 async function textBand(layer, w, h, pad) {
   const r2 = await rows(layer, w, h);
   return r2 && { y0: Math.max(0, r2.y0 - pad), y1: Math.min(h - 2 * pad - 1, r2.y1 - pad) };
 }
 async function rows(layer, w, h) {
-  const a = await sharp6(layer).ensureAlpha().extractChannel(3).raw().toBuffer();
+  const a = await sharp7(layer).ensureAlpha().extractChannel(3).raw().toBuffer();
   let y0 = -1;
   let y1 = -1;
   for (let row = 0; row < h; row++) {
@@ -732,7 +737,7 @@ async function rows(layer, w, h) {
 }
 var CLEAN_FROM = process.env.TL_CLEAN_FROM || "2026-12-20T21:00:00Z";
 async function agentSpec(b, t, hint, edit, look) {
-  const zone = await calmZone(await sharp6(b.crop, { raw: { width: b.iw, height: b.ih, channels: 3 } }).png().toBuffer(), edit.text === "top" || edit.text === "bottom" ? edit.text : hint);
+  const zone = await calmZone(await sharp7(b.crop, { raw: { width: b.iw, height: b.ih, channels: 3 } }).png().toBuffer(), edit.text === "top" || edit.text === "bottom" ? edit.text : hint);
   const mul = edit.size === "bigger" ? 1.2 : edit.size === "smaller" ? 0.85 : 1;
   const r4 = (v) => Math.round(v * 1e4) / 1e4;
   const L = t.small ? look.caption : look.title;
