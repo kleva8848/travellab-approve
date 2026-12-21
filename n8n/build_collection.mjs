@@ -17,7 +17,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { RULES_JS } from './ira_rules.mjs'
-import { URLJS, NAME_JS, SIBLINGS_JS, SRC_JS, POOL_JS as POOL_SHARED } from './photo_shared.mjs'
+import { URLJS, NAME_JS, SIBLINGS_JS, SRC_JS, POOL_JS as POOL_SHARED, T2, USED_JS, COLL_REPEAT_JS, usedPlansUrl, mediaAllUrl, hashBody } from './photo_shared.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const mode = process.argv[2] || 'dump'
@@ -28,6 +28,8 @@ const CFG = {
   openai: { id: 'W0SZsbrcQTP4Dcjx', name: 'n8n_easypanel_p2p_mira' },
   // Pixabay (Query Auth: key=<ключ>, ID QaOnWSBTAHKV8egE) — заводить Влад; без нього напрямки беруть лише фото Іри з бази
   pixabay: { id: process.env.TL_PIXABAY_CRED_ID || 'QaOnWSBTAHKV8egE', name: 'Pixabay API' },
+  // T2: виклик апки (відбитки фото) — той самий X-TL-Secret, що в автопублікації
+  webhookAuth: { id: 'mO62EQmnKHlk93GW', name: 'TravelLab Approve Webhook' },
   generatorId: isTest ? (process.env.TL_TEST_GENERATOR_ID || 'xJ2mj6ro4Q4YI5u3') : 'VZk3w2jPwXFexId2',
   photosId: process.argv[4] || process.env.TL_COLLECTION_PHOTOS_ID || (isTest ? '0UV2H7DGlTq4CL0u' : 'iQJL9LRtJl7G8Xmw'),
 }
@@ -73,6 +75,11 @@ const tgText = (name, x, chat, text, extra = {}) => node(name, 'n8n-nodes-base.t
 }, { ...tgc, onError: 'continueRegularOutput', executeOnce: true, ...extra })
 const to = (...names) => ({ main: [names.map((n) => ({ node: n, type: 'main', index: 0 }))] })
 const branches = (t, f) => ({ main: [t ? [{ node: t, type: 'main', index: 0 }] : [], f ? [{ node: f, type: 'main', index: 0 }] : []] })
+// T2: апка рахує відбитки нових фото (media.phash / dup_of). Збій / стара апка → підбір іде далі за media_id
+const hashNode = (name, x, extra = {}) => node(name, 'n8n-nodes-base.httpRequest', 4.2, x, {
+  method: 'POST', url: "={{ $('Code - Config').first().json.mini_app_url + '/api/publish' }}", authentication: 'genericCredentialType', genericAuthType: 'httpHeaderAuth',
+  sendBody: true, specifyBody: 'json', jsonBody: hashBody, options: { timeout: 70000, response: { response: { fullResponse: true, neverError: true } } },
+}, { credentials: { httpHeaderAuth: CFG.webhookAuth }, onError: 'continueRegularOutput', executeOnce: true, ...extra })
 
 // ═══════════════════════ 2) Collection Photos (sub) ═══════════════════════
 // Вхід: { key, name, country, city?, place, kind?: hotel|place|theme, q_en?, must?: [..], siblings?: [назви], need, supabase_url,
@@ -452,10 +459,13 @@ return [{ json: { story_id: inp.story_id || null, chat_id: String(inp.chat_id ||
 
 const C = "$('Code - Config').first().json"
 
-const planPhotos = `// Пункти підбірки → скільки фото вже є (свої Іри + знайдені агентом раніше) → кому шукати
+const planPhotos = `// Пункти підбірки → скільки ВІЛЬНИХ фото вже є (свої Іри + знайдені агентом раніше) → кому шукати.
+// T2: «вільне» = його кадр (photo_key) не стоїть в іншому пості в роботі й не публікувався за REPEAT_DAYS; та сама підбірка вже є → стоп.
 ${POOL_JS}
 ${NAME_JS}
 ${SIBLINGS_JS}
+${USED_JS}
+${COLL_REPEAT_JS}
 const c = ${C};
 const st = $('HTTP - Lock Collection').first().json.body[0];
 const col = st.collection || {};
@@ -463,15 +473,22 @@ const hotels = Object.fromEntries($('Supabase - Get Hotels').all().map(i => i.js
 const mb = ($('HTTP - Get Media').first().json || {}).body;
 if (!Array.isArray(mb)) throw new Error('media: ' + JSON.stringify(mb).slice(0, 200));
 const media = mb.filter(m => m && m.storage_path);
+const byId = Object.fromEntries(media.map(m => [m.media_id, m]));
+const ub = ($('HTTP - Get Used').first().json || {}).body;
+const plans = Array.isArray(ub) ? ub : [];
+const used = usedKeys(plans, byId, { plan_id: null, platform: 'instagram' });
 const items = (Array.isArray(col.items) ? col.items : []).slice(0, 9).map((x, i) => {
   const h = x.hotel_id ? hotels[x.hotel_id] || null : null;
   const name = h ? h.name : String(x.name || '').trim();
   return { key: 'i' + i, name, said: x.name, hotel_id: h ? h.hotel_id : null, place: !!x.place, country: h ? h.country : (x.place ? null : (PLACE.find(([k]) => norm(x.name).includes(k)) || [])[1] || null), city: h ? h.city || null : null,
     website: h ? h.website || null : null, words: x.words || null };
 });
-const pool = (it) => poolFor(it, media, hotels);
-const jobs = items.map((it, i) => {
-  const have = pool(it).length;
+// T2 (в): та сама підбірка вже в роботі / нещодавно опублікована → не робимо другу
+const similar = similarCollections(items, plans, hotels, { plan_id: null });
+const same = similar.find(x => x.same) || null;
+const freeKeys = (it) => [...new Set(poolFor(it, media, hotels).map(photoKey).filter(k => !used.has(k)))];
+const jobs = same ? [] : items.map((it, i) => {
+  const have = freeKeys(it).length;
   const want = i === 0 ? 5 : 4; // перший пункт дає ще й обкладинку
   // K4: сусіди = готелі того ж курорту з бази + інші готелі цієї підбірки (щоб Westin не взяв кадри W)
   const siblings = it.place ? [] : [...new Set([...siblingsOf(it.name, it.city, hotels), ...items.filter(o => o !== it && !o.place).map(o => o.name)])].slice(0, 10);
@@ -479,15 +496,18 @@ const jobs = items.map((it, i) => {
     need: Math.max(0, want - have), have, supabase_url: c.supabase_url,
     exclude: media.filter(m => m.destination && norm(m.destination) === norm(it.name)).map(m => (String(m.description || '').match(/https?:\\/\\/\\S+$/) || [''])[0]).filter(Boolean) };
 }).filter(j => j.need > 0);
-return [{ json: { items, jobs, need_any: jobs.length > 0, theme: col.theme || st.title || null, ask: st.ask || null, story: st } }];`
+return [{ json: { items, jobs, need_any: jobs.length > 0, theme: col.theme || st.title || null, ask: st.ask || null, story: st, same, similar: similar.slice(0, 3), used_n: used.size, plans_n: plans.length } }];`
 
 const jobsOut = `return $('Code - Plan Photos').first().json.jobs.map(j => ({ json: j }));`
 
-const assemble = `// Фото по пунктах → обкладинка + сітки, слот у плані, вхід генератора
+const assemble = `// Фото по пунктах → обкладинка + сітки, слот у плані, вхід генератора.
+// T2: кадр (photo_key) у підбірці лише раз і не з інших постів; пункт без фото → прибрати (менше MIN_ITEMS → не робимо); дубль НІКОЛИ.
 ${POOL_JS}
 ${SRC_JS}
+${USED_JS}
 const c = ${C};
 const P = $('Code - Plan Photos').first().json;
+if (P.same) return [{ json: { stop: 'repeat', story_id: P.story.id, same: P.same } }];
 let media = [];
 let after = null;
 try { after = $('HTTP - Get Media (after)').first().json; } catch (e) { after = null; }
@@ -495,24 +515,54 @@ media = ((after && after.statusCode === 200 && Array.isArray(after.body) ? after
 const hotels = Object.fromEntries($('Supabase - Get Hotels').all().map(i => i.json).filter(h => h && h.hotel_id).map(h => [h.hotel_id, h]));
 let report = [];
 try { report = $('Execute - Collection Photos').all().map(i => i.json); } catch (e) { report = []; }
-const used = new Set();
+const byId0 = Object.fromEntries(media.map(m => [m.media_id, m]));
+const ub = ($('HTTP - Get Used').first().json || {}).body;
+const busy = usedKeys(Array.isArray(ub) ? ub : [], byId0, { plan_id: null, platform: 'instagram' });
+const taken = new Set(); // ключі кадрів, що вже стоять у цій підбірці
+const free = (m) => { const k = photoKey(m); return !taken.has(k) && !busy.has(k); };
 // різні сцени: спершу свої фото Іри, потім знайдені; за першим тегом не повторюємось, поки є вибір
 const choose = (it, n) => {
-  const all = poolFor(it, media, hotels).filter(m => !used.has(m.media_id));
-  const out = [], scenes = new Set();
+  const all = poolFor(it, media, hotels).filter(free);
+  const out = [], keys = new Set(), scenes = new Set();
+  const put = (m) => { const k = photoKey(m); if (out.length < n && !keys.has(k)) { out.push(m); keys.add(k); return true; } return false; };
   // готель: різні сцени за першим тегом; напрямок: порядок poolFor (різні готелі по черзі)
-  if (!it.place) for (const m of all) { const sc = (m.tags || [])[0] || m.media_id; if (out.length < n && !scenes.has(sc)) { out.push(m); scenes.add(sc); } }
-  for (const m of all) if (out.length < n && !out.includes(m)) out.push(m);
-  out.forEach(m => used.add(m.media_id));
+  if (!it.place) for (const m of all) { const sc = (m.tags || [])[0] || m.media_id; if (!scenes.has(sc) && put(m)) scenes.add(sc); }
+  for (const m of all) put(m);
+  out.forEach(m => taken.add(photoKey(m)));
   return out;
 };
-const items = P.items;
-const coverPick = items.length ? choose(items[0], 1)[0] || null : null;
-const slides = items.map(it => ({ name: it.name, place: it.place, hotel_id: it.hotel_id, media_ids: choose(it, 4).map(m => m.media_id) }));
-if (!coverPick && slides[0] && slides[0].media_ids[0]) { /* обкладинка = перше фото першого пункту */ }
-const coverId = coverPick ? coverPick.media_id : (slides[0] && slides[0].media_ids[0]) || null;
+let items = P.items;
+let coverPick = items.length ? choose(items[0], 1)[0] || null : null;
+let slides = items.map(it => ({ name: it.name, place: it.place, hotel_id: it.hotel_id, media_ids: choose(it, 4).map(m => m.media_id) }));
+// T2 (а): пункти без жодного перевіреного фото
+const why = (s) => { const r = report.find(x => x && x.name === s.name); return r && r.note ? r.note : ''; };
+const emptyOnes = slides.filter(s => !s.media_ids.length).map(s => ({ name: s.name, why: why(s) }));
+let dropped = [];
+if (emptyOnes.length && T2.EMPTY_ITEM === 'drop') {
+  const keep = slides.map((s, i) => s.media_ids.length > 0);
+  if (keep.filter(Boolean).length < T2.MIN_ITEMS) {
+    return [{ json: { stop: 'hold', story_id: P.story.id, missing: emptyOnes, ok_names: slides.filter(s => s.media_ids.length).map(s => s.name) } }];
+  }
+  dropped = emptyOnes;
+  items = items.filter((it, i) => keep[i]);
+  slides = slides.filter((s, i) => keep[i]);
+}
+// обкладинки нема (перший пункт без вільних фото) → ще одне вільне фото будь-якого пункту → або останнє з найбагатшої сітки (≥ 2). Не повтор.
+if (!coverPick) for (const it of items) { coverPick = choose(it, 1)[0] || null; if (coverPick) break; }
+if (!coverPick) {
+  const rich = slides.reduce((b, s, k) => (s.media_ids.length > slides[b].media_ids.length ? k : b), 0);
+  if (slides[rich] && slides[rich].media_ids.length >= 2) coverPick = byId0[slides[rich].media_ids.pop()] || null;
+}
+const coverId = coverPick ? coverPick.media_id : null;
 // тема на обкладинці: без числа на початку («три флагманські…» / «топ-5…») — велика цифра вже скаже скільки
 const theme = String(P.theme || 'Підбірка').replace(/^\\s*(топ[- ]?)?(\\d+|два|дві|три|чотири|пʼять|п'ять|шість|сім|вісім|девʼять|дев'ять)\\s+/i, '').trim();
+// T2: пунктів стало менше → узгодити перше слово з цифрою (5 готелів → 3 готелі); інші цифри в темі — Ірі перевірити обкладинку
+const FORMS = [['готель', 'готелі', 'готелів'], ['острів', 'острови', 'островів'], ['напрямок', 'напрямки', 'напрямків'], ['курорт', 'курорти', 'курортів'], ['резорт', 'резорти', 'резортів'],
+  ['місце', 'місця', 'місць'], ['країна', 'країни', 'країн'], ['вілла', 'вілли', 'вілл'], ['локація', 'локації', 'локацій'], ['hotel', 'hotels', 'hotels'], ['resort', 'resorts', 'resorts']];
+const plural = (n) => (n % 10 === 1 && n % 100 !== 11) ? 0 : (n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20)) ? 1 : 2;
+const agree = (t, n) => t.replace(/^([A-Za-zА-Яа-яІіЇїЄєҐґʼ']+)/, (w) => { const f = FORMS.find(x => x.some(y => y === w.toLowerCase())); if (!f) return w; const r = f[plural(n)]; return w[0] === w[0].toUpperCase() ? r[0].toUpperCase() + r.slice(1) : r; });
+const coverTitle = dropped.length ? agree(theme, slides.length) : theme;
+const themeDigits = dropped.length && /\d/.test(coverTitle);
 const byId = Object.fromEntries(media.map(m => [m.media_id, m]));
 // K4: біля кожного пункту з фото агента — домен джерела; пункти без жодного фото — з причиною від агента
 const foundNames = slides.map(s => {
@@ -521,10 +571,14 @@ const foundNames = slides.map(s => {
   const hs = [...new Set(f.map(srcHost).filter(Boolean))];
   return s.name + ' — ' + (hs.join(', ') || 'сайт') + ' (' + f.length + ')';
 }).filter(Boolean);
-const empty = slides.filter(s => !s.media_ids.length).map(s => { const r = report.find(x => x && x.name === s.name); return s.name + (r && r.note ? ' (' + r.note + ')' : ''); });
+const empty = slides.filter(s => !s.media_ids.length).map(s => s.name + (why(s) ? ' (' + why(s) + ')' : ''));
+const droppedText = dropped.map(d => d.name + (d.why ? ' — ' + d.why : ''));
+// T2 (в): частково схожі підбірки — кадри вже взяті інші, Ірі про це рядок
+const similarText = (P.similar || []).filter(x => !x.same).map(x => ({ ...x, common: x.common.filter(n => items.some(it => it.name === n)) })).filter(x => x.common.length).slice(0, 1)
+  .map(x => '«' + x.title + '» (' + x.date + '): збігаються ' + x.common.join(', ') + ' — кадри взяв інші');
 const thin = slides.filter(s => s.media_ids.length > 0 && s.media_ids.length < 4).map(s => s.name + ' (' + s.media_ids.length + ')');
 const nodata = items.filter(it => !it.words && !(it.hotel_id && hotels[it.hotel_id] && hotels[it.hotel_id].key_detail)).map(it => it.name);
-const collection = { v: 1, cover: { media_id: coverId, num: slides.length, title: theme, sub: null }, slides: slides.map(s => ({ name: s.name, place: s.place, media_ids: s.media_ids })) };
+const collection = { v: 1, cover: { media_id: coverId, num: slides.length, title: coverTitle, sub: null }, slides: slides.map(s => ({ name: s.name, place: s.place, media_ids: s.media_ids })) };
 const media_ids = [coverId, ...slides.map(s => s.media_ids[0] || null)].filter(Boolean);
 // дата: з її слів (at від роутера), інакше сьогодні в IG-час (після 21:00 → завтра)
 const Z = { zone: 'Europe/Kyiv' };
@@ -548,7 +602,7 @@ const gen_items = items.map(it => {
     hotel: h ? { key_detail: h.key_detail || null, who_for: h.who_for || null, caveat: h.caveat || null, ira_visited: !!h.ira_visited, ira_notes: h.ira_notes || null } : null };
 });
 return [{ json: { plan_row, collection, media_ids, gen_items, theme: P.theme, ask: P.ask, when_text, date_label: d.toFormat('dd.MM'),
-  found_names: foundNames, empty, thin, nodata, photo_report: report, slides_count: slides.length + 1 } }];`
+  found_names: foundNames, empty, dropped: droppedText, theme_digits: themeDigits, similar: similarText, thin, nodata, photo_report: report, slides_count: slides.length + 1 } }];`
 
 const genInput = `// Вхід Post Generator: форма collection (сет K), Instagram-карусель
 ${RULES_JS}
@@ -572,6 +626,9 @@ const lintErr = g.lint_errors || [];
 const notes = [];
 if (A.found_names.length) notes.push('📷 Фото від агента (у бібліотеці не було): ' + A.found_names.join('; ') + '. Глянь, чи пасують; якщо ні — напиши коментарем «<назва> — не той готель»');
 if ((A.empty || []).length) notes.push('Без перевірених фото, слайд темний: ' + A.empty.join('; ') + ' — додай свої через «Фото готелю»');
+if ((A.dropped || []).length) notes.push('Не ввійшли в підбірку, бо немає перевірених фото: ' + A.dropped.join('; ') + '. Підставляти фото іншого готелю не став. Якщо хочеш їх тут — надішли свої фото цих готелів і напиши Владу, він перезбере');
+if ((A.similar || []).length) notes.push('Схожа підбірка вже є: ' + A.similar.join('; '));
+if (A.theme_digits) notes.push('Пунктів тепер ' + A.collection.cover.num + ' — глянь обкладинку: у темі лишились цифри з твого запиту');
 if (A.thin.length) notes.push('Мало фото (у дужках скільки є): ' + A.thin.join(', ') + ' — можна додати свої через «Фото острова» / «Фото готелю»');
 if (A.nodata.length) notes.push('Про ' + A.nodata.join(', ') + ' немає фактів у базі — допиши коментарем, що сказати');
 return [{ json: { _ok: ok, _error: ok ? '' : String(g.error || g.status || 'генератор не повернув текст').slice(0, 300), plan_id: plan.id, notes,
@@ -594,16 +651,37 @@ if (prev === 'IF - Plan Created?') note = 'слот не створився: ' +
 else if (prev === 'IF - Generated?') note = $json._error || 'генератор не повернув текст';
 else { ok = $json.statusCode >= 200 && $json.statusCode < 300; if (!ok) note = 'версія не записалась: ' + msg($json); }
 const st = $('Code - Plan Photos').first().json.story || {};
-const title = A.theme || st.title || 'підбірка';
+// T2: пунктів поменшало → у повідомленні нова цифра й тема з обкладинки
+const title = (A.dropped || []).length && A.collection ? A.collection.cover.num + ' ' + A.collection.cover.title : (A.theme || st.title || 'підбірка');
+const sl = Number(A.slides_count) || 0;
+const slWord = (sl % 10 === 1 && sl % 100 !== 11) ? 'слайд' : (sl % 10 >= 2 && sl % 10 <= 4 && (sl % 100 < 10 || sl % 100 >= 20)) ? 'слайди' : 'слайдів';
 const url = planId && c.mini_app_url ? c.mini_app_url + '/?startapp=post_' + planId : c.mini_app_url;
 let notes = [];
 try { notes = $('Code - Gen Parse').first().json.notes || []; } catch (e) {}
 if (ok) return [{ json: { ok: true, chat_id: c.chat_id, url, button: '👀 Глянути підбірку',
-  text: 'Готово ✨ Підбірка «' + title + '» — ' + (A.slides_count || '') + ' слайдів для Instagram ' + (A.when_text || '') + '.' + (notes.length ? '\\n\\n' + notes.map(n => '• ' + n).join('\\n') : '') + '\\n\\nГлянь і затверди в апці.' } }];
+  text: 'Готово ✨ Підбірка «' + title + '» — ' + (sl || '') + ' ' + slWord + ' для Instagram ' + (A.when_text || '') + '.' + (notes.length ? '\\n\\n' + notes.map(n => '• ' + n).join('\\n') : '') + '\\n\\nГлянь і затверди в апці.' } }];
 return [{ json: { ok: false, plan_id: planId, story_id: st.id || c.story_id, supabase_url: c.supabase_url, admin_chat_id: c.admin_chat_id,
   admin_text: '⚠️ Підбірка «' + title + '» не вийшла: ' + note + (planId ? '\\nслот ' + planId : ''),
   chat_id: c.chat_id, url: c.mini_app_url, button: 'Відкрити TravelLab',
   text: 'Не вийшло зробити підбірку «' + title + '» 🙈 Вона збережена — Влад подивиться.' } }];`
+
+// T2: підбірку не робимо — та сама вже є (repeat) або після прибирання пунктів без фото лишилось < MIN_ITEMS (hold, черга назад у new)
+const stopMsg = `const c = ${C};
+const A = $('Code - Assemble').first().json;
+const st = $('Code - Plan Photos').first().json.story || {};
+const title = st.title || 'підбірка';
+let text, url = c.mini_app_url;
+if (A.stop === 'repeat') {
+  const s = A.same || {};
+const names = (s.common || []).slice(0, 4).join(', ') + ((s.common || []).length > 4 ? ' і ще ' + ((s.common || []).length - 4) : '');
+  url = c.mini_app_url && s.plan_id ? c.mini_app_url + '/?startapp=post_' + s.plan_id : c.mini_app_url;
+  text = s.published ? 'Таку підбірку вже публікували ' + s.date + ' («' + s.title + '»: ' + names + ') 🙌 Нову з тими самими готелями не роблю, щоб стрічка не повторювалась. Назви інші готелі — зроблю.'
+    : 'Така підбірка вже чекає в апці: «' + s.title + '» на ' + s.date + ' (' + names + ') 🙌 Другу таку саму не роблю — глянь ту.';
+} else {
+  const miss = (A.missing || []).map(m => m.name + (m.why ? ' — ' + m.why : ''));
+  text = 'Підбірку «' + title + '» поки не роблю 🙈 Перевірені фото є лише для: ' + ((A.ok_names || []).join(', ') || 'жодного пункту') + '. Бракує: ' + miss.join('; ') + '.\\n\\nНадішли свої фото цих готелів або назви інші — і попроси підбірку ще раз.';
+}
+return [{ json: { chat_id: c.chat_id, url, button: A.stop === 'repeat' ? '👀 Глянути підбірку' : 'Відкрити TravelLab', text, story_id: A.story_id, hold: A.stop === 'hold', supabase_url: c.supabase_url } }];`
 
 const already = `const c = ${C};
 return [{ json: { chat_id: c.chat_id, url: c.mini_app_url, button: 'Відкрити TravelLab', text: 'Ця підбірка вже в роботі або в плані 🙌 Глянь в апці.' } }];`
@@ -618,17 +696,23 @@ const buildNodes = [
   code('Code - Already', 1100, already, { y: Y }),
   tgButton('Telegram - Already', 1320, 'Code - Already', { y: Y }),
   getAll('Supabase - Get Hotels', 1100, 'hotels'),
-  rest('HTTP - Get Media', 1320, 'GET', `={{ ${C}.supabase_url }}/rest/v1/media?select=media_id,hotel_id,destination,source,quality,storage_path,tags,usage_count,description&storage_path=not.is.null&or=(type.is.null,type.eq.photo)&limit=5000`,
-    null, { executeOnce: true }),
+  hashNode('HTTP - Hash Photos', 1210, { y: Y / 2 }),
+  rest('HTTP - Get Media', 1320, 'GET', mediaAllUrl(`${C}.supabase_url`), null, { executeOnce: true }),
+  rest('HTTP - Get Used', 1430, 'GET', usedPlansUrl(`${C}.supabase_url`), null, { executeOnce: true, y: Y / 2 }),
   code('Code - Plan Photos', 1540, planPhotos),
   ifNode('IF - Need Photos?', 1760, '={{ $json.need_any }}'),
   code('Code - Photo Jobs', 1980, jobsOut, { y: -Y }),
   node('Execute - Collection Photos', 'n8n-nodes-base.executeWorkflow', 1.2, 2200, {
     source: 'database', workflowId: { __rl: true, value: CFG.photosId, mode: 'id' }, mode: 'each', options: { waitForSubWorkflow: true },
   }, { onError: 'continueRegularOutput', y: -Y }),
-  rest('HTTP - Get Media (after)', 2420, 'GET', `={{ ${C}.supabase_url }}/rest/v1/media?select=media_id,hotel_id,destination,source,quality,storage_path,tags,usage_count,description&storage_path=not.is.null&or=(type.is.null,type.eq.photo)&limit=5000`,
-    null, { executeOnce: true, y: -Y }),
+  hashNode('HTTP - Hash Photos (after)', 2310, { y: -Y * 1.5 }),
+  rest('HTTP - Get Media (after)', 2420, 'GET', mediaAllUrl(`${C}.supabase_url`), null, { executeOnce: true, y: -Y }),
   code('Code - Assemble', 2640, assemble),
+  ifNode('IF - Build?', 2750, '={{ !$json.stop }}', { y: Y / 2 }),
+  code('Code - Stop', 2860, stopMsg, { y: Y * 1.5 }),
+  rest('HTTP - Story Unlock (hold)', 3080, 'PATCH', `={{ ${C}.supabase_url }}/rest/v1/story_queue?id=eq.{{ $json.hold && $json.story_id ? $json.story_id : '00000000-0000-0000-0000-000000000000' }}&status=eq.used`,
+    `={{ JSON.stringify({ status: 'new', choice: null, choice_at: null }) }}`, { executeOnce: true, y: Y * 1.5 }),
+  tgButton('Telegram - Stop Reply', 3300, 'Code - Stop', { y: Y * 1.5 }),
   rest('HTTP - Insert Plan', 2860, 'POST', `={{ ${C}.supabase_url }}/rest/v1/content_plan`, "={{ JSON.stringify($json.plan_row) }}", { prefer: 'return=representation', executeOnce: true }),
   ifNode('IF - Plan Created?', 3080, '={{ $json.statusCode >= 200 && $json.statusCode < 300 && Array.isArray($json.body) && $json.body.length > 0 }}'),
   getAll('Supabase - Get Rules', 3300, 'ira_rules', 'status=eq.active'),
@@ -658,14 +742,20 @@ const buildConn = {
   'HTTP - Lock Collection': to('IF - Locked?'),
   'IF - Locked?': branches('Supabase - Get Hotels', 'Code - Already'),
   'Code - Already': to('Telegram - Already'),
-  'Supabase - Get Hotels': to('HTTP - Get Media'),
-  'HTTP - Get Media': to('Code - Plan Photos'),
+  'Supabase - Get Hotels': to('HTTP - Hash Photos'),
+  'HTTP - Hash Photos': to('HTTP - Get Media'),
+  'HTTP - Get Media': to('HTTP - Get Used'),
+  'HTTP - Get Used': to('Code - Plan Photos'),
   'Code - Plan Photos': to('IF - Need Photos?'),
   'IF - Need Photos?': branches('Code - Photo Jobs', 'Code - Assemble'),
   'Code - Photo Jobs': to('Execute - Collection Photos'),
-  'Execute - Collection Photos': to('HTTP - Get Media (after)'),
+  'Execute - Collection Photos': to('HTTP - Hash Photos (after)'),
+  'HTTP - Hash Photos (after)': to('HTTP - Get Media (after)'),
   'HTTP - Get Media (after)': to('Code - Assemble'),
-  'Code - Assemble': to('HTTP - Insert Plan'),
+  'Code - Assemble': to('IF - Build?'),
+  'IF - Build?': branches('HTTP - Insert Plan', 'Code - Stop'),
+  'Code - Stop': to('HTTP - Story Unlock (hold)'),
+  'HTTP - Story Unlock (hold)': to('Telegram - Stop Reply'),
   'HTTP - Insert Plan': to('IF - Plan Created?'),
   'IF - Plan Created?': branches('Supabase - Get Rules', 'Code - Result'),
   'Supabase - Get Rules': to('Code - Gen Input'),
@@ -682,6 +772,8 @@ const buildConn = {
   'Telegram - Fail Admin': to('Telegram - Fail Reply'),
 }
 
+// T2: нічний тест без повідомлень (T2_SILENT=1 node … test-update): Telegram-вузли тестової копії вимкнені
+if (isTest && process.env.T2_SILENT) for (const n of [...photosNodes, ...buildNodes]) if (n.type === 'n8n-nodes-base.telegram') n.disabled = true
 const settings = { executionOrder: 'v1' }
 const pre = isTest ? '[TEST] ' : ''
 const photosWf = { name: pre + '[TravelLab] Collection Photos (sub) · агент фото для підбірки', nodes: photosNodes, connections: photosConn, settings }

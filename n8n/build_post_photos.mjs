@@ -17,7 +17,7 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { NAME_JS, SIBLINGS_JS, SRC_JS, POOL_JS, URLJS } from './photo_shared.mjs'
+import { NAME_JS, SIBLINGS_JS, SRC_JS, POOL_JS, URLJS, USED_JS, usedPlansUrl, mediaAllUrl, hashBody } from './photo_shared.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const mode = process.argv[2] || 'dump'
@@ -26,6 +26,7 @@ const CFG = {
   supabase: { id: 'oj5JHcgmtpi0FPHx', name: 'Travel Lab Test' },
   telegram: { id: process.env.TL_TG_CRED_ID || 'n0IdHhMlzZgnnc7K', name: 'TravelLab Ira Bot' },
   openai: { id: 'W0SZsbrcQTP4Dcjx', name: 'n8n_easypanel_p2p_mira' },
+  webhookAuth: { id: 'mO62EQmnKHlk93GW', name: 'TravelLab Approve Webhook' },
   // WF-070 агент пошуку (build_collection.mjs); тест — копія
   photosId: process.env.TL_COLLECTION_PHOTOS_ID || (isTest ? '0UV2H7DGlTq4CL0u' : 'iQJL9LRtJl7G8Xmw'),
 }
@@ -56,6 +57,11 @@ const ifNode = (name, x, leftValue, extra = {}) => node(name, 'n8n-nodes-base.if
   options: {},
 }, extra)
 const to = (...names) => ({ main: [names.map((n) => ({ node: n, type: 'main', index: 0 }))] })
+// T2: апка рахує відбитки нових фото (media.phash / dup_of); збій / стара апка → далі за media_id
+const hashNode = (name, x, extra = {}) => node(name, 'n8n-nodes-base.httpRequest', 4.2, x, {
+  method: 'POST', url: "={{ $('Code - Config').first().json.mini_app_url + '/api/publish' }}", authentication: 'genericCredentialType', genericAuthType: 'httpHeaderAuth',
+  sendBody: true, specifyBody: 'json', jsonBody: hashBody, options: { timeout: 70000, response: { response: { fullResponse: true, neverError: true } } },
+}, { credentials: { httpHeaderAuth: CFG.webhookAuth }, onError: 'continueRegularOutput', executeOnce: true, ...extra })
 const branches = (t, f) => ({ main: [t ? [{ node: t, type: 'main', index: 0 }] : [], f ? [{ node: f, type: 'main', index: 0 }] : []] })
 
 const C = "$('Code - Config').first().json"
@@ -73,6 +79,7 @@ const NEED_JS = `const slotNeed = (p) => (['video', 'template', 'collection'].in
 
 const needCode = `// Пост → скільки фото треба і що вже є; redo («не той готель») → які FND відкинути
 ${NAME_JS}
+${USED_JS}
 ${NEED_JS}
 const c = ${C};
 const inp = c.inp;
@@ -85,10 +92,15 @@ const tour = one('HTTP - Get Tour');
 const mb = ($('HTTP - Get Media').first().json || {}).body;
 const media = Array.isArray(mb) ? mb.filter(m => m && m.storage_path) : [];
 const ok = new Set(media.filter(m => !(m.tags || []).includes('rejected')).map(m => m.media_id));
+// T2: кадри, що вже стоять в інших постах цієї платформи (у роботі / опубліковані за REPEAT_DAYS), і дублі всередині поста — не беремо
+const byId = Object.fromEntries(media.map(m => [m.media_id, m]));
+const ub = ($('HTTP - Get Used').first().json || {}).body;
+const busy = usedKeys(Array.isArray(ub) ? ub : [], byId, { plan_id: plan.id, platform: plan.platform });
 const text = String(inp.text || (ver && ver.text) || (story && story.transcript_clean) || '').slice(0, 2500);
 const redo = inp.redo && typeof inp.redo === 'object' ? inp.redo : null;
 const isFnd = (id) => String(id || '').startsWith('FND-');
-let need, have, reject = [], slideIdx = null, item = null, why = '';
+let need, have, reject = [], slideIdx = null, item = null, why = '', dropped = [];
+const N_MODE_REDO = !!redo;
 const col = ver && ver.render_params && ver.render_params.collection;
 if (redo && col && Array.isArray(col.slides)) {
   // підбірка: пункт — за назвою в коментарі; не названо, а знайдені фото лише в одному пункті — він
@@ -111,11 +123,13 @@ if (redo && col && Array.isArray(col.slides)) {
   need = Math.max(ids.length, slotNeed(plan));
 } else {
   need = inp.need === undefined || inp.need === null ? slotNeed(plan) : Math.max(0, Math.min(10, Number(inp.need) || 0));
+  // T2: ranked від викликача може містити той самий кадр двічі (MED-099 = MED-100) або фото з іншого поста — такі геть
   have = (Array.isArray(inp.have_ids) ? inp.have_ids : []).filter(id => ok.has(id));
+  dropped = have.filter(id => busy.has(keyOfId(id, byId)));
 }
-have = [...new Set(have || [])];
+have = uniqByKey(have || [], byId, N_MODE_REDO ? [] : [...busy.keys()]);
 const go = !why && need > have.length;
-return [{ json: { go, mode: redo ? 'redo' : 'post', why, plan, ver, story, tour, text, need: need || 0, have, reject, slide_idx: slideIdx, item, redo,
+return [{ json: { go, mode: redo ? 'redo' : 'post', why, plan, ver, story, tour, text, need: need || 0, have, reject, slide_idx: slideIdx, item, redo, busy: [...busy.keys()], dropped,
   reject_ids_sql: reject.length ? reject.join(',') : 'NONE' } }];`
 
 const topicPrompt = `={{ JSON.stringify((() => {
@@ -134,8 +148,9 @@ const topicPrompt = `={{ JSON.stringify((() => {
     'Поверни СТРОГО JSON: {"kind": "hotel|place|theme", "name": "для готелю — офіційна назва латиницею; для місця чи теми — коротко українською (напр. «Сафарі в Танзанії»)", "country": "країна англійською або null", "city": "курорт / регіон / острів англійською або null", "q_en": "англійський запит для фотостоку, 2–4 слова (тема + місце, напр. safari Tanzania)", "must": ["2–6 англійських слів у нижньому регістрі, хоч одне з яких точно буде в тегах правильного фото: для теми — КОНКРЕТНИЙ предмет (whale shark; safari, elephant, lion), без загальних ocean / sea / nature / travel / beach; для місця — назва місця й країни"]}' };
 })()) }}`
 
-const poolCode = `// Тема поста → що вже є в бібліотеці Іри → кому шукати (WF-070)
+const poolCode = `// Тема поста → що вже є в бібліотеці Іри → кому шукати (WF-070). T2: лише кадри, яких ще нема в цьому та інших постах
 ${POOL_JS}
+${USED_JS}
 ${NAME_JS}
 ${SIBLINGS_JS}
 ${SRC_JS}
@@ -149,7 +164,9 @@ try { const m = txt.match(/\\{[\\s\\S]*\\}/); tp = m ? JSON.parse(m[0]) : {}; } 
 const hotels = Object.fromEntries($('Supabase - Get Hotels').all().map(i => i.json).filter(h => h && h.hotel_id).map(h => [h.hotel_id, h]));
 const all = (($('HTTP - Get Media').first().json || {}).body || []).filter(m => m && m.storage_path && (!m.type || m.type === 'photo'));
 const rejectSet = new Set(N.reject || []);
-const media = all.filter(m => !rejectSet.has(m.media_id) && !isRejected(m));
+const busy = new Set(N.busy || []);
+const media = all.filter(m => !rejectSet.has(m.media_id) && !isRejected(m) && !busy.has(photoKey(m)));
+const byIdAll = Object.fromEntries(all.map(m => [m.media_id, m]));
 // що саме на фото
 let it;
 const h0 = N.plan.hotel_id ? hotels[N.plan.hotel_id] : null;
@@ -183,8 +200,8 @@ if (it.kind !== 'hotel') {
   }).filter(Boolean).sort((a, b) => b.score - a.score).map(x => x.m);
 }
 const own = base.filter(m => m.hotel_id === it.hotel_id && it.hotel_id);
-const ordered = [], seen = new Set(N.have);
-for (const m of [...own, ...lib, ...base]) if (!seen.has(m.media_id)) { seen.add(m.media_id); ordered.push(m); }
+const ordered = [], seen = new Set((N.have || []).map(id => keyOfId(id, byIdAll)));
+for (const m of [...own, ...lib, ...base]) { const k = photoKey(m); if (!seen.has(k)) { seen.add(k); ordered.push(m); } }
 const take = Math.max(0, N.need - N.have.length);
 const picks = ordered.slice(0, take);
 const gap = take - picks.length;
@@ -197,14 +214,17 @@ return [{ json: { go: gap > 0, item: it, picks: picks.map(m => m.media_id), lib_
 
 const outCode = `// Підсумок: фото для поста (або нова сітка пункту підбірки) + рядок для «Готово ✨»
 ${SRC_JS}
+${USED_JS}
 const c = ${C};
 const N = $('Code - Need').first().json;
 let P = null; try { P = $('Code - Pool').first().json; } catch (e) { P = null; }
 let ex = null; try { ex = $('Execute - Find Photos').first().json; } catch (e) { ex = null; }
-const media = (($('HTTP - Get Media').first().json || {}).body || []);
+let media = (($('HTTP - Get Media').first().json || {}).body || []);
+try { const a = $('HTTP - Get Media (after)').first().json; if (a && a.statusCode === 200 && Array.isArray(a.body)) media = a.body; } catch (e) {}
 const byId = Object.fromEntries(media.map(m => [m.media_id, m]));
 const added = ex && Array.isArray(ex.added) ? ex.added : [];
-const ids = [...new Set([...(N.have || []), ...((P && P.picks) || []), ...added])].slice(0, N.need || 0);
+// T2: агент міг знайти той самий кадр, що вже є (інший файл) — після хешування апкою dup_of це покаже; поки — за media_id
+const ids = uniqByKey([...(N.have || []), ...((P && P.picks) || []), ...added], byId, N.mode === 'redo' ? [] : (N.busy || [])).slice(0, N.need || 0);
 const name = (P && P.item && P.item.name) || (N.item && N.item.name) || '';
 // домени знайденого: нове (від WF-070) + раніше знайдене, що пішло в пост
 const hosts = [...new Set([...((ex && ex.hosts) || []), ...ids.filter(id => String(id).startsWith('FND-') && byId[id]).map(id => srcHost(byId[id]))].filter(Boolean))];
@@ -216,7 +236,8 @@ if (N.fail) found_text = '';
 else if (N.why) found_text = '📷 ' + N.why;
 else if (fnd) found_text = '📷 Фото підібрав агент (у твоїй бібліотеці не було): ' + (name ? name + ' — ' : '') + (hosts.join(', ') || 'сайт') + ' (' + fnd + '). Глянь, чи пасують; не те — напиши коментарем «не той готель» / «не те місце».';
 else if (N.go && ids.length < (N.need || 0)) found_text = '📷 ' + (ids.length ? 'Бракує ще ' + ((N.need || 0) - ids.length) + ' фото' : 'Пост поки без фото') + (name ? ' для «' + name + '»' : '') + ': перевірених кадрів не знайшов' + (note ? ' (' + note + ')' : '') + '. Додай своє в апці.';
-const out = { ok: !N.fail, media_ids: ids, added_ids: added, need: N.need || 0, have: (N.have || []).length, lib_used: (P && P.lib_used) || 0,
+// strict (T2): викликач бере media_ids як є, навіть порожні — не підставляє свій ranked з повторами
+const out = { ok: !N.fail, strict: true, dropped: N.dropped || [], media_ids: ids, added_ids: added, need: N.need || 0, have: (N.have || []).length, lib_used: (P && P.lib_used) || 0,
   item: P ? { name, kind: P.item.kind } : null, hosts, found_text, note: N.fail || N.why || note, mode: N.mode };
 if (N.mode === 'redo') {
   const ver = N.ver || {};
@@ -224,7 +245,9 @@ if (N.mode === 'redo') {
   const col = ver.render_params && ver.render_params.collection;
   if (col && N.slide_idx !== null && N.slide_idx !== undefined) {
     const slides = col.slides.map((s, i) => i === N.slide_idx ? { ...s, media_ids: ids.slice(0, 4) } : s);
-    const coverId = col.cover && col.cover.media_id && !(N.reject || []).includes(col.cover.media_id) ? col.cover.media_id : (slides[0] && slides[0].media_ids[0]) || null;
+    // T2: обкладинку не дублюємо першим фото першого пункту — беремо останнє з найбагатшої сітки (≥ 2), інакше без фото
+    let coverId = col.cover && col.cover.media_id && !(N.reject || []).includes(col.cover.media_id) ? col.cover.media_id : null;
+    if (!coverId) { const rich = slides.reduce((b, s, k) => ((s.media_ids || []).length > (slides[b].media_ids || []).length ? k : b), 0); const l = slides[rich].media_ids || []; if (l.length >= 2) { coverId = l[l.length - 1]; slides[rich] = { ...slides[rich], media_ids: l.slice(0, -1) }; } }
     rp = { ...ver.render_params, collection: { ...col, cover: { ...col.cover, media_id: coverId }, slides } };
     mids = [coverId, ...slides.map(s => s.media_ids[0] || null)].filter(Boolean);
   } else if (!col) mids = ids;
@@ -259,7 +282,9 @@ const nodes = [
   rest('HTTP - Get Story', 1100, 'GET', `={{ ${C}.supabase_url }}/rest/v1/story_queue?id=eq.{{ (($('HTTP - Get Plan').first().json.body || [])[0] || {}).story_id || '${NONE}' }}&select=id,title,destination,hotel_id,transcript_clean`, null),
   rest('HTTP - Get Tour', 1320, 'GET', `={{ ${C}.supabase_url }}/rest/v1/tours?tour_id=eq.{{ encodeURIComponent((($('HTTP - Get Plan').first().json.body || [])[0] || {}).tour_id || 'none') }}&select=tour_id,title,destination,hotel_id`, null),
   getAll('Supabase - Get Hotels', 1540, 'hotels'),
-  rest('HTTP - Get Media', 1760, 'GET', `={{ ${C}.supabase_url }}/rest/v1/media?select=media_id,hotel_id,destination,source,quality,storage_path,tags,usage_count,description,type&storage_path=not.is.null&or=(type.is.null,type.eq.photo)&limit=10000`, null),
+  hashNode('HTTP - Hash Photos', 1650, { y: Y / 2 }),
+  rest('HTTP - Get Media', 1760, 'GET', mediaAllUrl(`${C}.supabase_url`), null),
+  rest('HTTP - Get Used', 1870, 'GET', usedPlansUrl(`${C}.supabase_url`), null, { y: Y / 2 }),
   code('Code - Need', 1980, needCode),
   // redo: старі знайдені фото пункту → тег rejected (не видаляємо — оборотно; пул їх більше не бере)
   rest('HTTP - Reject FND', 2200, 'PATCH', `={{ ${C}.supabase_url }}/rest/v1/media?media_id=in.({{ $json.reject_ids_sql }})&quality=eq.agent_found`,
@@ -276,6 +301,8 @@ const nodes = [
   node('Execute - Find Photos', 'n8n-nodes-base.executeWorkflow', 1.2, 3520, {
     source: 'database', workflowId: { __rl: true, value: CFG.photosId, mode: 'id' }, mode: 'once', options: { waitForSubWorkflow: true },
   }, { onError: 'continueRegularOutput', y: -Y * 1.5 }),
+  hashNode('HTTP - Hash Photos (after)', 3600, { y: -Y * 2 }),
+  rest('HTTP - Get Media (after)', 3680, 'GET', mediaAllUrl(`${C}.supabase_url`), null, { y: -Y * 2 }),
   code('Code - Out', 3740, outCode),
   ifNode('IF - Redo?', 3960, "={{ $json.mode === 'redo' }}"),
   code('Code - Return', 4180, `return [{ json: $('Code - Out').first().json }];`, { y: -Y }),
@@ -305,8 +332,10 @@ const connections = {
   'HTTP - Get Version': to('HTTP - Get Story'),
   'HTTP - Get Story': to('HTTP - Get Tour'),
   'HTTP - Get Tour': to('Supabase - Get Hotels'),
-  'Supabase - Get Hotels': to('HTTP - Get Media'),
-  'HTTP - Get Media': to('Code - Need'),
+  'Supabase - Get Hotels': to('HTTP - Hash Photos'),
+  'HTTP - Hash Photos': to('HTTP - Get Media'),
+  'HTTP - Get Media': to('HTTP - Get Used'),
+  'HTTP - Get Used': to('Code - Need'),
   'Code - Need': to('HTTP - Reject FND'),
   'HTTP - Reject FND': to('IF - Go?'),
   'IF - Go?': branches('OpenAI - Topic', 'Code - Out'),
@@ -314,7 +343,9 @@ const connections = {
   'Code - Pool': to('IF - Search?'),
   'IF - Search?': branches('Code - Job', 'Code - Out'),
   'Code - Job': to('Execute - Find Photos'),
-  'Execute - Find Photos': to('Code - Out'),
+  'Execute - Find Photos': to('HTTP - Hash Photos (after)'),
+  'HTTP - Hash Photos (after)': to('HTTP - Get Media (after)'),
+  'HTTP - Get Media (after)': to('Code - Out'),
   'Code - Out': to('IF - Redo?'),
   'IF - Redo?': branches('HTTP - Redo Version', 'Code - Return'),
   'HTTP - Redo Version': to('Code - Redo Msg'),

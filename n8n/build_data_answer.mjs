@@ -200,7 +200,8 @@ const versionBody = `={{ JSON.stringify((() => {
   const pick = $('HTTP - Pick Photos').first().json;
   let pp = null;
   try { pp = $('Execute - Post Photos').first().json; } catch (e) { pp = null; }
-  const ids = pp && Array.isArray(pp.media_ids) && pp.media_ids.length ? pp.media_ids : (pick && pick.statusCode >= 200 && pick.statusCode < 300 && Array.isArray(pick.body) ? pick.body : []);
+  // T2: WF-071 strict — його (навіть порожній) список головний: ranked може мати той самий кадр двічі або фото з інших постів
+  const ids = pp && Array.isArray(pp.media_ids) && (pp.media_ids.length || pp.strict) ? pp.media_ids : (pick && pick.statusCode >= 200 && pick.statusCode < 300 && Array.isArray(pick.body) ? pick.body : []);
   if (ids.length) r.p_media_ids = ids;
   return r;
 })()) }}`

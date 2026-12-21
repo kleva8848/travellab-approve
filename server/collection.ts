@@ -2,6 +2,7 @@ import satori from 'satori'
 import sharp, { type OverlayOptions } from 'sharp'
 import { CREAM, el, GAP, loadFonts, ROLE, typo, type El } from './typo.js'
 import { addWatermark, type WmKind } from './watermark.js'
+import { uniqueFrames } from './phash.js'
 
 // Сет K (19.12.2026): пост-підбірка за референсом Іри (@royal.seasons, vault Assets/ref_collection_royal_seasons_2026-12-19):
 //  · обкладинка — одне фото на весь кадр, по центру велика тонка цифра (кількість пунктів), під нею тема капсом і (необов'язково) підрядок;
@@ -9,6 +10,8 @@ import { addWatermark, type WmKind } from './watermark.js'
 // Фіналу немає; знак wm1 дрібно на кожному слайді (рішення Влада 19.12). Біла рамка 30/1080 і ролі шрифтів (гайд Іри: Playfair + Montserrat) — як у решти постів,
 // щоб стрічка лишалась однією системою: цифра = display Light, тема = label Medium капсом з розрядкою, назва й підрядок = sub Regular.
 // Фото менше 4: 3 → одне широке зверху + два знизу, 2 → два одне над одним, 1 → на весь кадр, 0 → темний фон з назвою.
+// Сет T2 (21.12): сітку НІКОЛИ не добиваємо повтором — перед розкладкою відкидаємо той самий кадр (dHash, server/phash.ts),
+// навіть якщо він прийшов як інший media_id (MED-099 = MED-100). Менше унікальних → менше клітинок.
 
 export type CollectionCover = { kind: 'cover'; num: number; title: string; sub?: string | null }
 export type CollectionItem = { kind: 'item'; name: string }
@@ -71,7 +74,7 @@ export async function collectionFrame(srcs: Buffer[], t: CollectionText, wm: WmK
   const pad = Math.round(W * FRAME)
   const iw = W - 2 * pad
   const ih = H - 2 * pad
-  const photos = t.kind === 'cover' ? srcs.slice(0, 1) : srcs.slice(0, 4)
+  const photos = t.kind === 'cover' ? srcs.slice(0, 1) : (await uniqueFrames(srcs)).slice(0, 4)
   const layout = tiles(photos.length, iw, ih)
   const parts: OverlayOptions[] = await Promise.all(layout.map(async (r, k) => ({
     input: await sharp(photos[k]).rotate().resize(r.w, r.h, { fit: 'cover', position: sharp.strategy.attention }).removeAlpha().toColourspace('srgb').jpeg({ quality: 95 }).toBuffer(),

@@ -338,20 +338,38 @@ function asCollection(x: unknown): CollParams | null {
 async function prepareCollection(planId: string, platform: string, versionNo: number, v: VersionRow, c: CollParams, presets: Record<StyleKey, Preset>): Promise<Prepared> {
   const slidesIn = c.slides.slice(0, 9) // Instagram: до 10 слайдів разом з обкладинкою
   const all = [...new Set([c.cover.media_id, ...slidesIn.flatMap((s) => s.media_ids ?? [])].filter((x): x is string => Boolean(x)))]
-  const m = all.length ? await db().from('media').select('media_id, storage_path').in('media_id', all) : { data: [], error: null }
+  // select * — щоб і до SQL 031 (без колонки dup_of) запит не падав
+  const m = all.length ? await db().from('media').select('*').in('media_id', all) : { data: [], error: null }
   if (m.error) throw m.error
-  const pathOf = new Map(((m.data ?? []) as { media_id: string; storage_path: string | null }[]).filter((x) => x.storage_path).map((x) => [x.media_id, x.storage_path as string]))
+  const rows = (m.data ?? []) as { media_id: string; storage_path: string | null; dup_of?: string | null }[]
+  const pathOf = new Map(rows.filter((x) => x.storage_path).map((x) => [x.media_id, x.storage_path as string]))
+  // Сет T2: той самий кадр (media_id або dup_of — однакові фото під різними MED) у підбірці лише раз: обкладинка, далі пункти по черзі
+  const keyOf = new Map(rows.map((x) => [x.media_id, x.dup_of || x.media_id]))
+  const taken = new Set<string>()
+  const once = (id: string | null | undefined): string | null => {
+    if (!id || !pathOf.has(id)) return null
+    const k = keyOf.get(id) ?? id
+    if (taken.has(k)) return null
+    taken.add(k)
+    return id
+  }
   const params = v.render_params ?? {}
   const tag = await watermarkTag()
   const wm: WmKind | null = !tag ? null : postWm(params.wm)
-  const firstItem = (slidesIn[0]?.media_ids ?? []).map((id) => pathOf.get(id)).filter((x): x is string => Boolean(x))
-  const coverSrc = (c.cover.media_id && pathOf.get(c.cover.media_id)) || firstItem[0]
+  let coverId = once(c.cover.media_id)
+  const items = slidesIn.map((s) => (s.media_ids ?? []).map(once).filter((x): x is string => Boolean(x)).slice(0, 4))
+  // обкладинки нема → беремо фото з пункту, де їх найбільше (і прибираємо звідти), а не повторюємо перше фото першого пункту
+  if (!coverId) {
+    const rich = items.reduce((b, l, k) => (l.length > (items[b]?.length ?? 0) ? k : b), 0)
+    if ((items[rich]?.length ?? 0) >= 2) coverId = items[rich].pop() ?? null
+  }
+  const coverSrc = coverId ? pathOf.get(coverId) : undefined
   const spec: { id: string; srcs: string[]; t: CollectionText }[] = [
-    { id: c.cover.media_id ?? 'coll-cover', srcs: coverSrc ? [coverSrc] : [], t: { kind: 'cover', num: Number(c.cover.num) || slidesIn.length, title: String(c.cover.title || ''), sub: c.cover.sub ?? null } },
-    ...slidesIn.map((s, k) => ({ id: s.media_ids?.[0] ?? `coll-${k + 1}`, srcs: (s.media_ids ?? []).map((id) => pathOf.get(id)).filter((x): x is string => Boolean(x)).slice(0, 4), t: { kind: 'item' as const, name: String(s.name || '') } })),
+    { id: coverId ?? 'coll-cover', srcs: coverSrc ? [coverSrc] : [], t: { kind: 'cover', num: Number(c.cover.num) || slidesIn.length, title: String(c.cover.title || ''), sub: c.cover.sub ?? null } },
+    ...slidesIn.map((s, k) => ({ id: items[k][0] ?? `coll-${k + 1}`, srcs: items[k].map((id) => pathOf.get(id) as string), t: { kind: 'item' as const, name: String(s.name || '') } })),
   ]
   const slides: Slide[] = spec.map((s, i) => {
-    const h = createHash('sha1').update(JSON.stringify([REV, 'coll1', platform, tag, wm, s.srcs, s.t])).digest('hex').slice(0, 16)
+    const h = createHash('sha1').update(JSON.stringify([REV, 'coll2', platform, tag, wm, s.srcs, s.t])).digest('hex').slice(0, 16)
     return { id: s.id, i, src: s.srcs[0] ?? '', path: exportPath(planId, h), text: null, spec: null, look: null, coll: { srcs: s.srcs, t: s.t } }
   })
   const cover = c.cover.title ? { title: [String(c.cover.num || ''), c.cover.title].filter(Boolean).join(' ') } : null

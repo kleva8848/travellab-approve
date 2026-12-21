@@ -83,3 +83,81 @@ const poolFor = (it, media, hotels) => {
   for (const m of [...own, ...byName, ...country]) if (!seen.has(m.media_id)) { seen.add(m.media_id); out.push(m); }
   return out;
 };`
+
+// ═══════════════ Сет T2 (21.12.2026): фото не повторюються, підбірки не дублюють одна одну ═══════════════
+// Дизайн: vault Agents/01_Content_Agent/Collections_No_Repeat_Set_T2_Design_2026-12-21.md. Перемикачі — тут, одним місцем:
+//  REPEAT_DAYS        — опубліковане фото не беремо автоматично стільки днів (пости в роботі — завжди). Влад: «назавжди» → 3650
+//  SAME_PLATFORM_ONLY — повтор рахуємо в межах платформи (TG і IG однієї пари можуть мати ті самі фото)
+//  EMPTY_ITEM         — пункт підбірки без жодного перевіреного фото: 'drop' (прибрати, цифру перерахувати) | 'dark' (як до T2)
+//  MIN_ITEMS          — якщо після прибирання лишилось менше — підбірку не робимо, Ірі «бракує фото …», черга назад
+//  SAME_COLL_SHARE / SAME_COLL_DAYS — та сама підбірка (частка спільних пунктів від більшої) за стільки днів → нову не робимо
+export const T2 = { REPEAT_DAYS: 90, LOOKBACK_DAYS: 180, SAME_PLATFORM_ONLY: true, EMPTY_ITEM: 'drop', MIN_ITEMS: 3, SAME_COLL_SHARE: 0.8, SAME_COLL_DAYS: 30 }
+export const T2_ACTIVE = ['ready_for_review', 'changes_requested', 'approved', 'needs_data', 'regenerating', 'generating', 'planned']
+
+// Пости, що можуть «зайняти» фото: у роботі + опубліковані за LOOKBACK_DAYS; версія вкладено (FK current_version_id) — один запит
+export const usedPlansUrl = (sbExpr) => `={{ ${sbExpr} }}/rest/v1/content_plan?select=id,platform,slot_type,pillar,review_status,scheduled_for,published_at,story_id,`
+  + `ver:post_versions!current_version_id(media_ids,render_params)&current_version_id=not.is.null`
+  + `&or=(review_status.in.(${T2_ACTIVE.join(',')}),published_at.gte.{{ $now.minus({ days: ${T2.LOOKBACK_DAYS} }).toISODate() }})&limit=5000`
+
+// Медіа зі всіма колонками: до SQL 031 колонок phash / dup_of нема — select=* не падає, ключ тоді = media_id
+export const mediaAllUrl = (sbExpr) => `={{ ${sbExpr} }}/rest/v1/media?select=*&storage_path=not.is.null&or=(type.is.null,type.eq.photo)&limit=10000`
+
+// Апка рахує відбитки нових фото (server/phash.ts). dry_run: стара апка (до деплою T2) не опублікує нічого через цей виклик
+export const hashBody = `={{ JSON.stringify({ action: 'photo_hash', limit: 60, dry_run: true }) }}`
+
+export const USED_JS = `const T2 = ${JSON.stringify(T2)};
+const T2_ACTIVE = ${JSON.stringify(T2_ACTIVE)};
+// «те саме фото»: однаковий кадр під різними media_id має спільний dup_of (SQL 031 + апка)
+const photoKey = (m) => (m && (m.dup_of || m.media_id)) || null;
+const keyOfId = (id, byId) => photoKey(byId[id] || { media_id: id });
+// фото поста: звичайний — media_ids; підбірка — обкладинка + усі фото пунктів
+const planPhotos = (p) => {
+  const v = p && p.ver; if (!v) return [];
+  const col = v.render_params && v.render_params.collection;
+  if (col) return [col.cover && col.cover.media_id, ...((col.slides || []).flatMap(s => s.media_ids || []))].filter(Boolean);
+  return (v.media_ids || []).filter(Boolean);
+};
+// ключі фото, які вже стоять в ІНШИХ постах: у роботі — будь-яка дата; опубліковані — останні REPEAT_DAYS
+const usedKeys = (plans, byId, me) => {
+  const cut = Date.now() - T2.REPEAT_DAYS * 86400000;
+  const out = new Map();
+  for (const p of plans || []) {
+    if (!p || !p.id || p.id === me.plan_id) continue;
+    if (T2.SAME_PLATFORM_ONLY && me.platform && p.platform && p.platform !== me.platform) continue;
+    const live = T2_ACTIVE.includes(p.review_status);
+    const pub = !!p.published_at && Date.parse(p.published_at) >= cut;
+    if (!live && !pub) continue;
+    for (const id of planPhotos(p)) { const k = keyOfId(id, byId); if (k && !out.has(k)) out.set(k, p); }
+  }
+  return out;
+};
+// унікальні за ключем, порядок зберігається; skip — ключі, які вже зайняті
+const uniqByKey = (ids, byId, skip) => { const seen = new Set(skip || []); const out = []; for (const id of ids || []) { const k = keyOfId(id, byId); if (k && !seen.has(k)) { seen.add(k); out.push(id); } } return out; };`
+
+// Підбірка ↔ інші підбірки: пункт = готель з бази (hotel_id) або назва без службових слів. Потрібні NAME_JS + POOL_JS (norm).
+export const COLL_REPEAT_JS = `const itemSig = (name, hotelId, hotels) => {
+  if (hotelId) return hotelId;
+  const h = Object.values(hotels || {}).find(x => x && x.name && (nameIn(name, x.name) || nameIn(x.name, name)));
+  return h ? h.hotel_id : nameTokens(name).join(' ');
+};
+// схожі підбірки: [{ plan, share, common: [назви], same: bool }] — найсхожіша перша
+const similarCollections = (items, plans, hotels, me) => {
+  const mine = items.map(it => ({ sig: itemSig(it.name, it.hotel_id, hotels), name: it.name }));
+  const out = [];
+  for (const p of plans || []) {
+    if (!p || p.id === me.plan_id) continue;
+    const col = p.ver && p.ver.render_params && p.ver.render_params.collection;
+    if (!col || !Array.isArray(col.slides)) continue;
+    const live = T2_ACTIVE.includes(p.review_status);
+    if (!live && !p.published_at) continue;
+    const theirs = new Set(col.slides.map(s => itemSig(s.name, null, hotels)));
+    const common = mine.filter(x => x.sig && theirs.has(x.sig)).map(x => x.name);
+    if (!common.length) continue;
+    const share = common.length / Math.max(mine.length, theirs.size);
+    const when = Date.parse(p.published_at || p.scheduled_for || '') || Date.now();
+    const recent = Math.abs(Date.now() - when) <= T2.SAME_COLL_DAYS * 86400000 || live;
+    out.push({ plan_id: p.id, title: (col.cover && col.cover.title) || 'підбірка', date: String(p.scheduled_for || '').slice(5, 10).split('-').reverse().join('.'),
+      status: p.review_status, published: !!p.published_at, share, common, same: share >= T2.SAME_COLL_SHARE && recent });
+  }
+  return out.sort((a, b) => b.share - a.share);
+};`

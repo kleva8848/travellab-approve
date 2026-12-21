@@ -276,7 +276,8 @@ const versionBody = (trigger, promptVersion) => `={{ JSON.stringify((() => {
   let pp = null;
   try { pp = $('Execute - Post Photos').first().json; } catch (e) { pp = null; }
   const ranked = okIds($('HTTP - Pick Photos (ranked)').first().json);
-  const ids = pp && Array.isArray(pp.media_ids) && pp.media_ids.length ? pp.media_ids : (ranked || okIds($('HTTP - Pick Photos').first().json) || []);
+  // T2: WF-071 strict — його (навіть порожній) список головний: ranked може мати той самий кадр двічі або фото з інших постів
+  const ids = pp && Array.isArray(pp.media_ids) && (pp.media_ids.length || pp.strict) ? pp.media_ids : (ranked || okIds($('HTTP - Pick Photos').first().json) || []);
   if (ids.length) r.p_media_ids = ids;
   return r;
 })()) }}`

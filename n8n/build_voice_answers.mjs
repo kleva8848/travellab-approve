@@ -1159,7 +1159,8 @@ const coreNodes = [
   try { fallback = okIds($('HTTP - Story Photos').first().json); } catch (e) { fallback = null; }
   let pp = null;
   try { pp = $('Execute - Story Post Photos').first().json; } catch (e) { pp = null; }
-  const ids = pp && Array.isArray(pp.media_ids) && pp.media_ids.length ? pp.media_ids : (ranked || fallback || []);
+  // T2: WF-071 strict — його (навіть порожній) список головний: ranked може мати той самий кадр двічі або фото з інших постів
+  const ids = pp && Array.isArray(pp.media_ids) && (pp.media_ids.length || pp.strict) ? pp.media_ids : (ranked || fallback || []);
   if (ids.length) r.p_media_ids = ids;
   return r;
 })()) }}`, { prefer: 'return=representation', y: 15 * Y }),

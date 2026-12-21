@@ -3,6 +3,7 @@ import { timingSafeEqual } from 'node:crypto'
 import { fail } from '../server/http.js'
 import { publishDue } from '../server/publish.js'
 import { publishVideos } from '../server/video_publish.js'
+import { hashMissing } from '../server/phash.js'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
@@ -12,6 +13,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 // Відео (сет 7, SQL 022, server/video_publish.ts) — у тому ж виклику, після постів: TG-канал авто / Ірі в чат для Instagram.
 //   Тест одного відео: { video_id, chat_id: admin_chat_id | settings.tg_test_channel_id, as?: 'channel' | 'chat' } — статус не міняє.
 // Відповідь: { ...пости, videos: {...} }
+// Сет T2 (21.12): { action: 'photo_hash', limit? } — відбитки нових фото (media.phash / dup_of, SQL 031); кличуть WF-069 / WF-071 перед підбором
+//   і бекфіл. Нічого не публікує. Відповідь: { ok, hashed, dups, left, errors }
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method !== 'POST') return void res.status(405).json({ error: 'POST only' })
   const secret = process.env.N8N_WEBHOOK_SECRET ?? ''
@@ -20,7 +23,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const b = Buffer.from(secret)
   if (!secret || a.length !== b.length || !timingSafeEqual(a, b)) return void res.status(401).json({ error: 'unauthorized' })
 
-  const body = (req.body ?? {}) as { dry_run?: unknown; plan_id?: unknown; chat_id?: unknown; video_id?: unknown; as?: unknown }
+  const body = (req.body ?? {}) as { dry_run?: unknown; plan_id?: unknown; chat_id?: unknown; video_id?: unknown; as?: unknown; action?: unknown; limit?: unknown }
+  if (body.action === 'photo_hash') {
+    try { return void res.json({ ok: true, ...(await hashMissing(Number(body.limit) || 120)) }) } catch (e) { return void fail(res, e) }
+  }
   const planId = body.plan_id == null ? undefined : String(body.plan_id)
   if (planId && !UUID.test(planId)) return void res.status(400).json({ error: 'bad plan_id' })
   const videoId = body.video_id == null ? undefined : String(body.video_id)

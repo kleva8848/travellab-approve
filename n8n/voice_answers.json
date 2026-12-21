@@ -3226,7 +3226,7 @@
         },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify((() => {\n  const r = { ...$('Code - Story Gen Parse').first().json.rpc };\n  const okIds = (j) => j && j.statusCode >= 200 && j.statusCode < 300 && Array.isArray(j.body) ? j.body : null;\n  const ranked = okIds($('HTTP - Story Photos (ranked)').first().json);\n  let fallback = null;\n  try { fallback = okIds($('HTTP - Story Photos').first().json); } catch (e) { fallback = null; }\n  let pp = null;\n  try { pp = $('Execute - Story Post Photos').first().json; } catch (e) { pp = null; }\n  const ids = pp && Array.isArray(pp.media_ids) && pp.media_ids.length ? pp.media_ids : (ranked || fallback || []);\n  if (ids.length) r.p_media_ids = ids;\n  return r;\n})()) }}",
+        "jsonBody": "={{ JSON.stringify((() => {\n  const r = { ...$('Code - Story Gen Parse').first().json.rpc };\n  const okIds = (j) => j && j.statusCode >= 200 && j.statusCode < 300 && Array.isArray(j.body) ? j.body : null;\n  const ranked = okIds($('HTTP - Story Photos (ranked)').first().json);\n  let fallback = null;\n  try { fallback = okIds($('HTTP - Story Photos').first().json); } catch (e) { fallback = null; }\n  let pp = null;\n  try { pp = $('Execute - Story Post Photos').first().json; } catch (e) { pp = null; }\n  // T2: WF-071 strict — його (навіть порожній) список головний: ranked може мати той самий кадр двічі або фото з інших постів\n  const ids = pp && Array.isArray(pp.media_ids) && (pp.media_ids.length || pp.strict) ? pp.media_ids : (ranked || fallback || []);\n  if (ids.length) r.p_media_ids = ids;\n  return r;\n})()) }}",
         "options": {
           "response": {
             "response": {
