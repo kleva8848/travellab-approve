@@ -60,12 +60,14 @@ export async function hashMissing(limit = 120): Promise<{ hashed: number; dups: 
   for (let i = 0; i < todo.length; i += 8) {
     await Promise.all(todo.slice(i, i + 8).map(async (r) => {
       const dl = await db().storage.from(BUCKET).download(String(r.storage_path))
-      if (dl.error) { errors.push(`${r.media_id}: ${dl.error.message}`); return }
-      try { r.phash = await dhash(Buffer.from(await dl.data.arrayBuffer())) } catch (e) { errors.push(`${r.media_id}: ${(e as Error).message}`) }
+      // файл зник / не читається → 'err' (не 64 hex: ні з чим не збігається), щоб не смикати щоразу; повторити — SQL: update media set phash = null where phash = 'err'
+      if (dl.error) { errors.push(`${r.media_id}: ${dl.error.message}`); r.phash = 'err'; return }
+      try { r.phash = await dhash(Buffer.from(await dl.data.arrayBuffer())) } catch (e) { errors.push(`${r.media_id}: ${(e as Error).message}`); r.phash = 'err' }
     }))
   }
   // групи: кожне нове фото порівнюємо з усіма вже порахованими; канон — найстаріше в групі
-  const hashed = rows.filter((r) => r.phash)
+  const hashed = rows.filter((r) => r.phash && r.phash !== 'err')
+  const failed = todo.filter((r) => r.phash === 'err')
   const canon = new Map<string, Row>()
   for (const r of hashed) {
     const group = hashed.filter((o) => distance(String(o.phash), String(r.phash)) <= SAME)
@@ -81,9 +83,9 @@ export async function hashMissing(limit = 120): Promise<{ hashed: number; dups: 
     r.dup_of = want
     return true
   })
-  for (const r of changed) {
+  for (const r of [...changed, ...failed]) {
     const up = await db().from('media').update({ phash: r.phash, dup_of: r.dup_of }).eq('media_id', r.media_id)
     if (up.error) errors.push(`${r.media_id}: ${up.error.message}`)
   }
-  return { hashed: todo.filter((r) => r.phash).length, dups, left: rows.filter((r) => !r.phash).length, errors: errors.slice(0, 10) }
+  return { hashed: todo.filter((r) => r.phash && r.phash !== 'err').length, dups, left: rows.filter((r) => !r.phash).length, errors: errors.slice(0, 10) }
 }

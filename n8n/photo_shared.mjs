@@ -124,7 +124,8 @@ const usedKeys = (plans, byId, me) => {
   for (const p of plans || []) {
     if (!p || !p.id || p.id === me.plan_id) continue;
     if (T2.SAME_PLATFORM_ONLY && me.platform && p.platform && p.platform !== me.platform) continue;
-    const live = T2_ACTIVE.includes(p.review_status);
+    // у роботі — лише слоти не старші за вікно: забуті чернетки з жовтня не тримають фото вічно
+    const live = T2_ACTIVE.includes(p.review_status) && (!p.scheduled_for || Date.parse(p.scheduled_for) >= cut);
     const pub = !!p.published_at && Date.parse(p.published_at) >= cut;
     if (!live && !pub) continue;
     for (const id of planPhotos(p)) { const k = keyOfId(id, byId); if (k && !out.has(k)) out.set(k, p); }
@@ -148,7 +149,7 @@ const similarCollections = (items, plans, hotels, me) => {
     if (!p || p.id === me.plan_id) continue;
     const col = p.ver && p.ver.render_params && p.ver.render_params.collection;
     if (!col || !Array.isArray(col.slides)) continue;
-    const live = T2_ACTIVE.includes(p.review_status);
+    const live = T2_ACTIVE.includes(p.review_status) && (!p.scheduled_for || Date.parse(p.scheduled_for) >= Date.now() - T2.REPEAT_DAYS * 86400000);
     if (!live && !p.published_at) continue;
     const theirs = new Set(col.slides.map(s => itemSig(s.name, null, hotels)));
     const common = mine.filter(x => x.sig && theirs.has(x.sig)).map(x => x.name);
