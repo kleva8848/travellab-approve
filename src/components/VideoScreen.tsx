@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as RPoi
 import { ackRemount, coverMedia, coverPreview, coverTitles, getVideo, markVideoPosted, remountVideo, resendVideo, rewriteVideoCaption, saveCover, saveVideoCaption, sendCover, videoAction, type VideoAction } from '../lib/api'
 import { confirmAction, haptic, isDemo, openTelegram, useBackButton } from '../lib/tg'
 import {
-  COVER_STEP, COVER_Y, COVER_Y_MAX, COVER_Y_MIN, FONT, FONT_KEYS, GOLD, GRID, MOOD, SAFE_BOTTOM, SAFE_TOP, STYLES, VH, VW, WM,
+  COVER_Y, COVER_Y_MIN, FONT, FONT_KEYS, GOLD, GRID, MOOD, SAFE_BOTTOM, SAFE_TOP, STYLES, VH, VW, WM,
   fmtTitle, lineGap, lineLook, newId, parseTitle, planOf, pubState, remounting, slotLabel, textTimes, wmBox, words,
   type CoverMedia, type CoverSpec, type LineStyle, type RemountJob, type RemountKind, type ShotSrc, type VideoDraft, type VLine, type VText, type WmKind, type WmPos,
 } from '../lib/video'
@@ -44,6 +44,12 @@ export function VideoScreen({ id, onBack }: { id: string; onBack: () => void }) 
 const CHIPS_CAPTION = ['Коротше', 'Тепліше, більше мене', 'Інший початок', 'Без емодзі', 'Більше деталей з відео']
 
 // Обкладинка: збережена / за замовчуванням з сервера; демо без сервера — назва, місце й знак відео
+// «Де текст» на обкладинці (21.12.2026, пресет «як стрічка»): три місця всередині сітки 4:5 — як coverAt() / COVER_Y_MID у server/video_layers.ts.
+// Старі збережені y (крок 100) — до найближчого місця
+const COVER_Y_MID = 960
+type CoverAtKey = 'top' | 'mid' | 'bottom'
+const coverAt = (y: number): CoverAtKey => (y <= 760 ? 'top' : y >= 1160 ? 'bottom' : 'mid')
+const COVER_AT: [CoverAtKey, string, number][] = [['top', 'Вгорі', COVER_Y_MIN], ['mid', 'Посередині', COVER_Y_MID], ['bottom', 'Внизу', COVER_Y]]
 const coverOf = (v: VideoDraft): CoverSpec => v.cover_spec ?? { bg: { kind: 'frame', t: v.cover }, kicker: v.place, title: v.name, y: COVER_Y, wm: v.wm }
 
 const hhmm = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleTimeString('uk-UA', { hour: '2-digit', minute: '2-digit' }) : '')
@@ -1101,12 +1107,14 @@ function CoverCard({ d, spec, dirty, disabled, onChange, onReset, onSave, onSend
       )}
 
       <div className="mt-4 text-[13px] font-semibold">Де текст</div>
-      <div className="qchips" style={{ marginTop: 6 }}>
-        <button disabled={disabled || spec.y <= COVER_Y_MIN} onClick={() => { haptic('select'); set({ y: Math.max(COVER_Y_MIN, spec.y - COVER_STEP) }) }}>↑ Вище</button>
-        <button disabled={disabled || spec.y >= COVER_Y_MAX} onClick={() => { haptic('select'); set({ y: Math.min(COVER_Y_MAX, spec.y + COVER_STEP) }) }}>↓ Нижче</button>
-        {spec.y !== COVER_Y && <button disabled={disabled} onClick={() => set({ y: COVER_Y })}>Як було</button>}
+      <div className="seg mt-1.5" style={{ gridTemplateColumns: '1fr 1fr 1fr' }}>
+        {COVER_AT.map(([k, label, y]) => (
+          <button key={k} className={coverAt(spec.y) === k ? 'on' : ''} disabled={disabled} onClick={() => { haptic('select'); set({ y }) }}>{label}</button>
+        ))}
       </div>
-      <div className="mt-1.5 text-[12.5px] leading-snug" style={{ color: 'var(--hint)' }}>Якщо текст ліг на обличчя — посунь вище чи нижче.</div>
+      <div className="mt-1.5 text-[12.5px] leading-snug" style={{ color: 'var(--hint)' }}>
+        Один вигляд для всіх обкладинок, як пости у стрічці. Текст ліг на обличчя — обери інше місце. Темніє лише смуга під текстом; якщо текст погано читається, затемнення стане сильнішим саме.
+      </div>
 
       <div className="mt-4"><WmFields wm={spec.wm} disabled={disabled} onChange={(fn) => { const wm = { ...spec.wm }; fn(wm); set({ wm }) }} /></div>
       <div className="mt-2 text-[12.5px] leading-snug" style={{ color: 'var(--hint)' }}>Для обкладинок радимо «Довгий» — так сітка профілю виглядає однаково.</div>

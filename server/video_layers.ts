@@ -166,13 +166,14 @@ async function textPng(t: VText, centerY?: number): Promise<Buffer> {
   return sharp(Buffer.from(svg)).png().toBuffer()
 }
 
-// Знак як у прев'ю: білий (brightness(0) invert(1)) або свій золотий, drop-shadow(0 2px 4px rgba(0,0,0,.6)), opacity .88
-async function wmPng(kind: string, pos: string, color: string): Promise<Buffer | null> {
+// Знак як у прев'ю: білий (brightness(0) invert(1)) або свій золотий, drop-shadow(0 2px 4px rgba(0,0,0,.6)), opacity .88.
+// at — інше місце й розмір (обкладинка «як стрічка»); без нього — як було (кут безпечної зони відео)
+async function wmPng(kind: string, pos: string, color: string, at?: { x: number; y: number; w: number; h: number }): Promise<Buffer | null> {
   const box = WM[kind]
   if (!box) return null
-  const { w, h } = box
-  const x = pos === 'br' || pos === 'tr' ? VW - 70 - w : 70
-  const y = pos === 'br' || pos === 'bl' ? SAFE_BOTTOM - 30 - h : SAFE_TOP + 30
+  const { w, h } = at ?? box
+  const x = at ? at.x : pos === 'br' || pos === 'tr' ? VW - 70 - w : 70
+  const y = at ? at.y : pos === 'br' || pos === 'bl' ? SAFE_BOTTOM - 30 - h : SAFE_TOP + 30
   const img = await sharp(dir('watermarks') + `${kind}.png`)
     .resize(w, h, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } }).ensureAlpha().raw().toBuffer()
   const P = 10
@@ -224,35 +225,192 @@ export async function videoLayers(plan: Plan, shots: Shot[], dur: number): Promi
   return { texts, wm: w.kind === 'off' ? null : await wmPng(w.kind, w.pos, w.color) }
 }
 
-// Обкладинка (сет 1, обкладинки): чистий кадр 1080×1920 + kicker + заголовок (*золоте* слово) + знак → JPEG.
-// Текст — той самий textPng, що в шарах відео; блок по центру на y (за замовчуванням COVER_Y — центральна зона, щоб сітка профілю 3:4 не зрізала).
-// y Іра посуває в апці (сет 2: на деяких кадрах текст лягає на обличчя) — у межах COVER_Y_MIN…MAX, тобто в сітці 4:5 (y 285–1635)
-// font / cap (сет 6) — старі поля, ігноруються: заголовок — Playfair, мітка — Montserrat (гайд Іри 21.12.2026)
+// ───────────── Обкладинка рілса / сторіз «як стрічка» (21.12.2026, брендбук v4) ─────────────
+// Чистий кадр або фото з бази 1080×1920 + надпис зверху + заголовок (*виділене* слово) + знак → JPEG. Один пресет для всіх обкладинок,
+// щоб сітка профілю не була строкатою:
+//  - Instagram показує рілс у сітці обрізаним до 3:4 (y 240–1680) або 4:5 (y 285–1635) → текст і знак лише всередині 4:5,
+//    з відступом EDGE від краю, як текст на постах (брендбук: 8 % ширини);
+//  - шрифти — гайд Іри «Quiet Luxury» (brand/typography.json, 21.12.2026): надпис зверху = roles.label (Montserrat 400 капсом з розрядкою),
+//    заголовок = roles.display (Playfair Display 400), виділене *слово* — той самий Playfair золотом, як «золоте слово» в редакторі постів;
+//  - колір тексту — айворі з гайду (#F3EFE5); затемнення лише під текстом, теплим чорним, без кольорових фільтрів:
+//    низ ≤ 0.55, верх ≤ 0.45 (брендбук «Затемнення і фільтр») і не вище / не нижче 55 % / 45 % видимої в сітці частини;
+//  - читабельність — той самий бал, що для тексту на фото постів (server/legible.ts, Сет T1). Цей файл без відносних імпортів
+//    (воркер запускає його напряму), тому міряльник передають ті, хто викликає: server/video.ts і scripts/video_cover.mjs.
+// y зі спеки (Іра: «Де текст») → одне з трьох місць: Вгорі / Посередині / Внизу (старі збережені y — до найближчого).
 export type CoverSpec = { kicker?: string; title: string; y?: number; wm?: { kind: string; pos: string; color: string }; font?: 'cormorant' | 'tenor'; cap?: 'hand' | null }
-export const COVER_Y = 1180   // нижче за обличчя в центрі кадру, але в зоні сітки профілю 3:4 (y 240–1680)
-export const COVER_Y_MIN = 580
+export const COVER_Y = 1180   // «Внизу» — за замовчуванням
+export const COVER_Y_MIN = 580  // «Вгорі»
 export const COVER_Y_MAX = 1380
+export const COVER_Y_MID = 960  // «Посередині»
+export type CoverAt = 'top' | 'mid' | 'bottom'
+export const coverAt = (y: number): CoverAt => (y <= 760 ? 'top' : y >= 1160 ? 'bottom' : 'mid')
 
-// width — прев'ю в апці (540): малюємо в повному 1080×1920 (той самий layout, що файл у чаті) і лише потім зменшуємо
-export async function coverJpeg(bg: Buffer, spec: CoverSpec, width?: number): Promise<Buffer> {
-  const goldIdx = (text: string) => text.split(/\s+/).filter(Boolean).flatMap((w, i) => (w.startsWith('*') || w.endsWith('*') ? [i] : []))
-  // короткі слова («у», «на», «де») не висять у кінці рядка — нерозривний пробіл після них, як typo() у server/overlay.ts
-  const clean = (text: string) => text.split(/\s+/).filter(Boolean).map((w) => w.replace(/\*/g, ''))
-    .map((w, i, a) => w + (i === a.length - 1 ? '' : /^\p{L}{1,2}$/u.test(w) ? '\u00A0' : ' ')).join('')
-  const lines: VLine[] = []
-  if (spec.kicker?.trim()) lines.push({ text: clean(spec.kicker.trim()), style: 'label', gold: [] })
-  if (spec.title?.trim()) lines.push({ text: clean(spec.title.trim()), style: 'hook', gold: goldIdx(spec.title.trim()) })
-  const layers: OverlayOptions[] = []
-  const y = Math.max(COVER_Y_MIN, Math.min(COVER_Y_MAX, Math.round(Number(spec.y ?? COVER_Y)) || COVER_Y))
-  if (lines.length) layers.push({ input: await textPng({ id: 'cover', from: 0, to: 0, y: 0, scrim: 0.42, lines } as VText, y) })
-  const w = spec.wm
-  if (w && w.kind !== 'off') {
-    const png = await wmPng(w.kind, w.pos, w.color)
-    if (png) layers.push({ input: png })
+const G = { top: 285, bottom: 1635 }          // 4:5 — вужча з двох обрізок сітки
+const G34 = { top: 240, bottom: 1680 }        // 3:4 — частка затемнення рахується від неї (її видно найбільше)
+const EDGE = 96                                // відступ тексту від краю 4:5 (≈ 8 % ширини, як пости)
+const INK = typography.colors.light
+const SHADE = '18,13,8'
+const VEIL: Record<CoverAt, [number, number]> = { bottom: [0.42, 0.55], top: [0.34, 0.45], mid: [0.28, 0.4] } // [звичайне, максимум]
+const SIZE = { kicker: 36, title: 92, titleLong: 78, long: 42, maxW: 920, gap: 22, lh: 1.12 }
+const SHADOW = '0 2px 26px rgba(0,0,0,0.28)'
+const WM_SIZE: Record<string, number> = { wm1: 0.34, wm2: 0.26, wm3: 0.27 } // частка ширини — як знак на фото постів (server/watermark.ts)
+const WM_GAP = Math.round(VW * 0.035)
+
+type Accent = { family: string; weight: number; style: 'normal' | 'italic'; upper: boolean; track: number; scale: number; color: string | null }
+const ROLE_FACE = (r: keyof typeof typography.roles) => typography.faces[typography.roles[r].face as Face]
+const ACCENT: Accent = { family: ROLE_FACE('display').family, weight: ROLE_FACE('display').weight, style: 'normal', upper: false, track: 0, scale: 1, color: GOLD }
+
+// Міряльник читабельності (server/legible.ts legibility): готовий кадр після затемнення (raw RGB) + шар тексту → бал
+export type Measure = (toned: Buffer, iw: number, ih: number, layer: Buffer, pad: number, ink: string) => Promise<{ score: number } | null>
+export type CoverReport = { at: CoverAt; veil: number; score: number | null; step: number }
+export type CoverOpt = { measure?: Measure; min?: number; report?: (r: CoverReport) => void }
+
+const words = (text: string) => text.split(/\s+/).filter(Boolean)
+const goldIdx = (text: string) => words(text).flatMap((w, i) => (w.startsWith('*') || w.endsWith('*') ? [i] : []))
+
+// Заголовок словами-flex (satori не вміє інлайн-спани): виділене слово — шрифтом акценту; коротке слово («у», «на») — в одній групі з наступним
+function titleEl(title: string, size: number): El {
+  const D = typography.roles.display
+  const DF = ROLE_FACE('display')
+  const gold = new Set(goldIdx(title))
+  const ws = words(title).map((w) => w.replace(/\*/g, ''))
+  const gap = space(DF.family) * size
+  const word = (w: string, i: number) => gold.has(i)
+    ? el('div', { fontFamily: ACCENT.family, fontWeight: ACCENT.weight, fontStyle: ACCENT.style, fontSize: Math.round(size * ACCENT.scale), letterSpacing: ACCENT.track * size, textTransform: ACCENT.upper ? 'uppercase' : 'none', color: ACCENT.color ?? INK }, w)
+    : el('div', {}, w)
+  const groups: El[] = []
+  for (let i = 0; i < ws.length; i++) {
+    const g = [word(ws[i], i)]
+    while (/^\p{L}{1,2}$/u.test(ws[i]) && i + 1 < ws.length) { i++; g.push(word(ws[i], i)) }
+    groups.push(g.length > 1 ? el('div', { display: 'flex', alignItems: 'baseline', columnGap: gap }, g) : g[0])
   }
-  // bg — чистий кадр 1080×1920 або фото з бази (сет 3: будь-який розмір, часто горизонтальне → обрізаємо по центру до 9:16;
+  return el('div', {
+    display: 'flex', flexWrap: 'wrap', justifyContent: 'center', alignItems: 'baseline', columnGap: gap, width: SIZE.maxW,
+    fontFamily: DF.family, fontWeight: DF.weight, fontSize: size, lineHeight: SIZE.lh, letterSpacing: D.track * size,
+  }, groups)
+}
+
+// Шар тексту 1080×1920 (прозорий) для місця at
+async function feedText(spec: CoverSpec, at: CoverAt): Promise<Buffer | null> {
+  const L = typography.roles.label
+  const LF = ROLE_FACE('label')
+  const kicker = spec.kicker?.trim()
+  const title = spec.title?.trim()
+  if (!kicker && !title) return null
+  const size = title && title.replace(/\*/g, '').length > SIZE.long ? SIZE.titleLong : SIZE.title
+  const kids: El[] = []
+  if (kicker) kids.push(el('div', {
+    display: 'flex', justifyContent: 'center', textAlign: 'center', width: SIZE.maxW, marginBottom: title ? SIZE.gap : 0,
+    fontFamily: LF.family, fontWeight: LF.weight, fontSize: SIZE.kicker, lineHeight: L.lh, letterSpacing: L.track * SIZE.kicker,
+    textTransform: L.upper ? 'uppercase' : 'none',
+  }, kicker))
+  if (title) kids.push(titleEl(title, size))
+  const pad = { top: G.top + EDGE, bottom: VH - (G.bottom - EDGE) }
+  const root = el('div', {
+    display: 'flex', flexDirection: 'column', alignItems: 'center', width: VW, height: VH, color: INK, textShadow: SHADOW,
+    justifyContent: at === 'top' ? 'flex-start' : at === 'bottom' ? 'flex-end' : 'center',
+    paddingTop: at === 'top' ? pad.top : 0, paddingBottom: at === 'bottom' ? pad.bottom : 0,
+  }, kids)
+  const svg = await satori(root as unknown as Parameters<typeof satori>[0], { width: VW, height: VH, fonts: loadFonts() })
+  return sharp(Buffer.from(svg)).png().toBuffer()
+}
+
+// Верх і низ літер у шарі (рядки з видимою альфою, тінь не рахуємо)
+async function inkRows(layer: Buffer): Promise<{ top: number; bottom: number }> {
+  const a = await sharp(layer).extractChannel(3).raw().toBuffer()
+  let top = -1, bottom = -1
+  for (let y = 0; y < VH; y++) {
+    let on = false
+    for (let x = 0; x < VW; x += 2) if (a[y * VW + x] > 150) { on = true; break }
+    if (on) { if (top < 0) top = y; bottom = y }
+  }
+  return top < 0 ? { top: VH / 2, bottom: VH / 2 } : { top, bottom }
+}
+
+// Затемнення лише під текстом: плавний градієнт від краю видимої частини до тексту; a — найтемніше місце
+function veilSvg(at: CoverAt, box: { top: number; bottom: number }, a: number): Buffer {
+  const lim = { bottom: G34.bottom - 0.55 * (G34.bottom - G34.top), top: G34.top + 0.45 * (G34.bottom - G34.top) }
+  const st = (y: number, o: number) => `<stop offset="${Math.max(0, Math.min(1, y / VH)).toFixed(4)}" stop-color="rgb(${SHADE})" stop-opacity="${o.toFixed(3)}"/>`
+  let stops: string
+  if (at === 'bottom') {
+    const y0 = Math.max(lim.bottom, box.top - 320)
+    const y1 = Math.min(VH, box.bottom + 40)
+    stops = st(y0, 0) + st(y0 + (y1 - y0) * 0.5, a * 0.6) + st(y1, a) + st(VH, a)
+  } else if (at === 'top') {
+    const y1 = Math.min(lim.top, box.bottom + 320)
+    const y0 = Math.max(0, box.top - 40)
+    stops = st(0, a) + st(y0, a) + st(y0 + (y1 - y0) * 0.5, a * 0.6) + st(y1, 0)
+  } else {
+    const r = 280
+    stops = st(box.top - r, 0) + st(box.top - 20, a) + st(box.bottom + 20, a) + st(box.bottom + r, 0)
+  }
+  return Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${VW}" height="${VH}"><defs><linearGradient id="v" x1="0" y1="0" x2="0" y2="1">${stops}</linearGradient></defs><rect width="100%" height="100%" fill="url(#v)"/></svg>`)
+}
+
+// Знак — як на постах: той самий розмір від ширини, у куті 4:5 навпроти тексту (текст унизу → знак угорі); бік — зі спеки
+function wmBox(kind: string, pos: string, at: CoverAt) {
+  const box = WM[kind]
+  const w = Math.round(VW * (WM_SIZE[kind] ?? 0.3))
+  const h = Math.round((w * box.h) / box.w)
+  const right = pos !== 'bl' && pos !== 'tl'
+  const top = at === 'bottom' || (at === 'top' ? false : pos === 'tr' || pos === 'tl')
+  return { x: right ? VW - WM_GAP - w : WM_GAP, y: top ? G.top + WM_GAP : G.bottom - WM_GAP - h, w, h }
+}
+
+// width — прев'ю в апці (540): малюємо в повному 1080×1920 (той самий layout, що файл у чаті) і лише потім зменшуємо.
+// opt.measure — перевірка читабельності: не читається → сильніше затемнення (до максимуму брендбука) → інше місце
+// (лише якщо Іра не обирала місце сама) → найкращий з варіантів. Текст з обкладинки не прибираємо ніколи
+export async function coverJpeg(bg: Buffer, spec: CoverSpec, width?: number, opt: CoverOpt = {}): Promise<Buffer> {
+  // bg — чистий кадр 1080×1920 або фото з бази (будь-який розмір, часто горизонтальне → обрізаємо по центру до 9:16;
   // rotate() — EXIF-поворот фото з телефона, кадрам з ffmpeg нічого не робить)
-  const full = sharp(bg).rotate().resize(VW, VH, { fit: 'cover' }).composite(layers)
+  const base = await sharp(bg).rotate().resize(VW, VH, { fit: 'cover' }).removeAlpha().raw().toBuffer()
+  const RAW = { raw: { width: VW, height: VH, channels: 3 as const } }
+  const y = Math.max(COVER_Y_MIN, Math.min(COVER_Y_MAX, Math.round(Number(spec.y ?? COVER_Y)) || COVER_Y))
+  const at0 = coverAt(y)
+  const free = y === COVER_Y   // місце за замовчуванням → можна перенести; обрала сама — не чіпаємо
+  const tries: { at: CoverAt; veil: number }[] = [{ at: at0, veil: VEIL[at0][0] }, { at: at0, veil: VEIL[at0][1] }]
+  if (opt.measure && free) tries.push({ at: 'top', veil: VEIL.top[0] }, { at: 'top', veil: VEIL.top[1] })
+  const texts = new Map<CoverAt, { png: Buffer | null; box: { top: number; bottom: number } }>()
+  const textOf = async (at: CoverAt) => {
+    let t = texts.get(at)
+    if (!t) {
+      const png = await feedText(spec, at)
+      t = { png, box: png ? await inkRows(png) : { top: VH / 2, bottom: VH / 2 } }
+      texts.set(at, t)
+    }
+    return t
+  }
+  let pick = { ...tries[0], score: null as number | null, step: 0 }
+  if (opt.measure && (spec.kicker?.trim() || spec.title?.trim())) {
+    const min = opt.min ?? 4
+    // пошук — на кадрі вдвічі меншому (як Сет T1: бал майже той самий), фінал — один повний рендер
+    const HW = VW / 2, HH = VH / 2
+    let best: typeof pick | null = null
+    for (let i = 0; i < tries.length; i++) {
+      const t = tries[i]
+      const { png, box } = await textOf(t.at)
+      if (!png) break
+      // sharp робить resize до composite — тому склеюємо в повному розмірі, потім зменшуємо
+      const full = await sharp(base, RAW).composite([{ input: veilSvg(t.at, box, t.veil) }]).removeAlpha().raw().toBuffer()
+      const toned = await sharp(full, RAW).resize(HW, HH).raw().toBuffer()
+      const layer = await sharp(png).resize(HW, HH).png().toBuffer()
+      const r = await opt.measure(toned, HW, HH, layer, 0, INK)
+      const cur = { ...t, score: r?.score ?? null, step: i }
+      if (!best || (cur.score ?? 0) > (best.score ?? 0)) best = cur
+      if (r && r.score >= min) { best = cur; break }
+    }
+    if (best) pick = best
+  }
+  opt.report?.({ at: pick.at, veil: pick.veil, score: pick.score, step: pick.step })
+  const { png, box } = await textOf(pick.at)
+  const layers: OverlayOptions[] = []
+  if (png) layers.push({ input: veilSvg(pick.at, box, pick.veil) }, { input: png })
+  const w = spec.wm
+  if (w && w.kind !== 'off' && WM[w.kind]) {
+    const wm = await wmPng(w.kind, w.pos, w.color, wmBox(w.kind, w.pos, pick.at))
+    if (wm) layers.push({ input: wm })
+  }
+  const full = sharp(base, RAW).composite(layers)
   if (!width) return full.jpeg({ quality: 92, mozjpeg: true }).toBuffer()
   // sharp робить resize до composite — тому спершу склеюємо в повному розмірі, потім окремо зменшуємо
   const { data, info } = await full.raw().toBuffer({ resolveWithObject: true })

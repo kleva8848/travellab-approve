@@ -2,7 +2,12 @@ import { db, getSettings } from './http.js'
 import { tgCall } from './publish.js'
 import { videoMode } from './publish_plan.js'
 import { kyivNow } from './schedule.js'
-import { COVER_Y, COVER_Y_MAX, COVER_Y_MIN, coverJpeg } from './video_layers.js'
+import { LEGIBLE_MIN, legibility } from './legible.js'
+import { COVER_Y, COVER_Y_MAX, COVER_Y_MIN, coverJpeg as coverRaw, type CoverSpec as LayerSpec } from './video_layers.js'
+
+// Обкладинка «як стрічка» (21.12.2026) з тією ж перевіркою читабельності, що текст на фото постів (Сет T1, server/legible.ts):
+// не читається → сильніше затемнення → інше місце (якщо Іра місце не обирала). Воркер робить те саме (scripts/video_cover.mjs) → файл = прев'ю
+const coverJpeg = (bg: Buffer, spec: LayerSpec, width?: number) => coverRaw(bg, spec, width, { measure: legibility, min: LEGIBLE_MIN })
 
 // Сторіз / рілс: чернетки з таблиці video_drafts (SQL 018). Файли — у приватному bucket `video` (signed URL на 2 год).
 // План шарів (texts / wm / cover) — той самий формат, що src/lib/video.ts (VideoDraft без файлів і статусу).
