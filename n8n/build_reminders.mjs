@@ -116,7 +116,7 @@ if (inWork.length) parts.push('\\n🔄 Агент переробляє: ' + inWo
 // Відео (SQL 018/021, montage-test/video_agent.py): готові чернетки сторіз/рілс і слоти, де агенту бракує кадрів.
 // Таблиць ще нема → вузли з onError=continue дають рядок {error} без id → просто не показуємо
 const vday = v => DateTime.fromISO(String(v)).setZone(zone).setLocale('uk').toFormat('ccc dd.MM');
-const allVids = $('Supabase - Get Video Drafts').all().map(i => i.json).filter(j => j && j.id);
+const allVids = $('Supabase - Get Video Drafts').all().map(i => i.json).filter(j => j && j.id && j.kind !== 'cover');  // «лише обкладинка» (SQL 033) — не відео на перегляд
 const vids = allVids.filter(v => v.status === 'ready_for_review');
 // на сьогодні (за Києвом): затверджені й ще ні; опубліковані не показуємо
 const vtime = v => DateTime.fromISO(String(v.scheduled_for)).setZone(zone);

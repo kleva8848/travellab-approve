@@ -37,7 +37,97 @@ export function VideoScreen({ id, onBack }: { id: string; onBack: () => void }) 
     )
   }
   if (!draft) return <Center><Spinner /></Center>
+  if (draft.kind === 'cover') return <CoverOnly initial={draft} onBack={onBack} />
   return <Editor initial={draft} onBack={onBack} />
+}
+
+// ───────────── Лише обкладинка (SQL 033): Іра кинула своє відео / фото в бот зі словом «обкладинка» → «Відкрити обкладинку» ─────────────
+// Той самий редактор обкладинки, без відео, тексту на відео, затвердження й публікації. Одна дія — «Надіслати в чат» (незбережене спершу зберігає)
+function CoverOnly({ initial, onBack }: { initial: VideoDraft; onBack: () => void }) {
+  const [d, setD] = useState<VideoDraft>(initial)
+  const srv = JSON.stringify(coverOf(d))
+  const [cs, setCs] = useState<CoverSpec>(() => coverOf(initial))
+  const [csSaved, setCsSaved] = useState(srv)
+  useEffect(() => { setCs(JSON.parse(srv) as CoverSpec); setCsSaved(srv) }, [srv])
+  const dirty = JSON.stringify(cs) !== csSaved
+  const [busy, setBusy] = useState(false)
+  const [toast, setToast] = useState('')
+  const waiting = d.cover_state === 'queued' || d.cover_state === 'running'
+  const failed = d.cover_state === 'error'
+
+  useEffect(() => {
+    if (!toast) return
+    const x = setTimeout(() => setToast(''), 2800)
+    return () => clearTimeout(x)
+  }, [toast])
+
+  // воркер ще робить кадри (до хвилини) — раз на 4 с питаємо, чи готово
+  useEffect(() => {
+    if (!waiting) return
+    const x = setInterval(() => {
+      getVideo(d.id).then((v) => { if (v.cover_state !== d.cover_state) setD(v) }).catch(() => null)
+    }, 4000)
+    return () => clearInterval(x)
+  }, [waiting, d.id, d.cover_state])
+
+  const save = async () => {
+    const r = await saveCover(d, cs)
+    setD((cur) => ({ ...cur, cover_spec: r.cover_spec, updated_at: r.updated_at }))
+  }
+
+  const run = async (fn: () => Promise<void>, ok: string) => {
+    if (busy) return
+    setBusy(true)
+    try {
+      await fn()
+      haptic('success')
+      setToast(ok)
+    } catch (e) {
+      haptic('error')
+      setToast(e instanceof Error ? e.message : String(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  const send = () => run(async () => { if (dirty) await save(); await sendCover(d.id) }, 'Надіслала в чат ✓ Збережи файл і постав обкладинкою в Instagram')
+
+  return (
+    <div className="flex h-full flex-col">
+      <div className="flex-1 overflow-y-auto overscroll-contain px-4 pt-3 pb-6">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="chip ig">Instagram</span>
+          <span className="chip">Обкладинка рілса</span>
+          {d.place && <span className="chip">{d.place}</span>}
+          {isDemo && <span className="chip warn">демо</span>}
+        </div>
+        <div className="serif mt-2 mb-1 text-[22px] leading-[1.15]">Обкладинка для твого рілса</div>
+        <div className="text-[13.5px] leading-snug" style={{ color: 'var(--hint)' }}>
+          Кадри — з того, що ти кинула в бот. Зміни текст, кадр чи місце напису й натисни «Надіслати в чат».
+        </div>
+
+        {waiting ? (
+          <div className="card mt-3 flex items-center gap-3 text-[14px] leading-snug">
+            <Spinner /> Роблю кадри з твого відео — це до хвилини.
+          </div>
+        ) : failed ? (
+          <div className="card mt-3 text-[14px] leading-snug">
+            <b className="block">Не вийшло 🙈</b>
+            <span style={{ color: 'var(--hint)' }}>{d.cover_error || 'Цей файл не відкрився.'} Кинь відео або фото в бот ще раз і підпиши «обкладинка».</span>
+          </div>
+        ) : (
+          <CoverCard own d={d} spec={cs} dirty={dirty} disabled={busy} onChange={setCs}
+            onReset={() => setCs(JSON.parse(csSaved) as CoverSpec)} onSave={() => void run(save, 'Обкладинку збережено')} onSend={() => void send()} />
+        )}
+      </div>
+
+      <div className="bbar">
+        {dirty ? <button className="btn sec" disabled={busy} onClick={() => setCs(JSON.parse(csSaved) as CoverSpec)}>Скинути</button>
+          : <button className="btn sec" onClick={onBack}>Назад</button>}
+        <button className="btn" disabled={busy || waiting || failed} onClick={() => void send()}>{busy ? 'Надсилаю…' : 'Надіслати в чат'}</button>
+      </div>
+      {toast && <div className="toast">{toast}</div>}
+    </div>
+  )
 }
 
 // Підказки до «Попросити агента» під підписом — дописуються в текст правки
@@ -901,10 +991,12 @@ type CoverProps = {
   onReset: () => void
   onSave: () => void
   onSend: () => void
+  // лише обкладинка (SQL 033): фон — кадри з її відео / фото; кнопки — внизу екрана (CoverOnly), тут не дублюємо
+  own?: boolean
 }
 
 // Прев'ю малює сервер тим самим satori, що файл у чаті (прев'ю = файл); правки збираємо 350 мс, щоб не слати запит на кожну літеру
-function CoverCard({ d, spec, dirty, disabled, onChange, onReset, onSave, onSend }: CoverProps) {
+function CoverCard({ d, spec, dirty, disabled, onChange, onReset, onSave, onSend, own = false }: CoverProps) {
   const [img, setImg] = useState('')
   const [loading, setLoading] = useState(true)
   const [err, setErr] = useState('')
@@ -979,7 +1071,7 @@ function CoverCard({ d, spec, dirty, disabled, onChange, onReset, onSave, onSend
   return (
     <div className="card mt-3">
       <b className="block text-[14.5px]">Обкладинка</b>
-      <span className="text-[13px]" style={{ color: 'var(--hint)' }}>окремий файл: чистий кадр без субтитрів або фото з бази + твій текст</span>
+      <span className="text-[13px]" style={{ color: 'var(--hint)' }}>{own ? 'кадр з твого відео або фото з бази + твій текст' : 'окремий файл: чистий кадр без субтитрів або фото з бази + твій текст'}</span>
 
       <div className="mx-auto mt-3" style={{ maxWidth: 210 }}>
         <div className="relative w-full overflow-hidden rounded-xl" style={{ aspectRatio: '9 / 16', background: '#000', boxShadow: 'var(--shadow)' }}>
@@ -1005,7 +1097,7 @@ function CoverCard({ d, spec, dirty, disabled, onChange, onReset, onSave, onSend
 
       <div className="mt-4 text-[13px] font-semibold">Фон</div>
       <div className="seg mt-1.5" style={{ gridTemplateColumns: '1fr 1fr' }}>
-        <button className={src === 'frame' ? 'on' : ''} disabled={disabled} onClick={() => pickSrc('frame')}>Кадр з відео</button>
+        <button className={src === 'frame' ? 'on' : ''} disabled={disabled} onClick={() => pickSrc('frame')}>{own ? 'Твій кадр' : 'Кадр з відео'}</button>
         <button className={src === 'media' ? 'on' : ''} disabled={disabled} onClick={() => pickSrc('media')}>Фото з бази</button>
       </div>
       {src === 'frame' ? (<>
@@ -1119,15 +1211,19 @@ function CoverCard({ d, spec, dirty, disabled, onChange, onReset, onSave, onSend
       <div className="mt-4"><WmFields wm={spec.wm} disabled={disabled} onChange={(fn) => { const wm = { ...spec.wm }; fn(wm); set({ wm }) }} /></div>
       <div className="mt-2 text-[12.5px] leading-snug" style={{ color: 'var(--hint)' }}>Для обкладинок радимо «Довгий» — так сітка профілю виглядає однаково.</div>
 
-      {dirty ? (
-        <div className="mt-4 flex gap-2">
-          <button className="btn sec" disabled={disabled} onClick={onReset}>Скинути</button>
-          <button className="btn" disabled={disabled} onClick={onSave}>Зберегти обкладинку</button>
-        </div>
-      ) : (
-        <button className="btn sec mt-4" disabled={disabled} onClick={onSend}>{d.final ? 'Надіслати обкладинку ще раз' : 'Надіслати обкладинку в чат'}</button>
+      {own ? null : (
+        <>
+          {dirty ? (
+            <div className="mt-4 flex gap-2">
+              <button className="btn sec" disabled={disabled} onClick={onReset}>Скинути</button>
+              <button className="btn" disabled={disabled} onClick={onSave}>Зберегти обкладинку</button>
+            </div>
+          ) : (
+            <button className="btn sec mt-4" disabled={disabled} onClick={onSend}>{d.final ? 'Надіслати обкладинку ще раз' : 'Надіслати обкладинку в чат'}</button>
+          )}
+          <div className="mt-2 text-center text-[12.5px] leading-snug" style={{ color: 'var(--hint)' }}>Обкладинка не скидає затвердження відео.</div>
+        </>
       )}
-      <div className="mt-2 text-center text-[12.5px] leading-snug" style={{ color: 'var(--hint)' }}>Обкладинка не скидає затвердження відео.</div>
     </div>
   )
 }

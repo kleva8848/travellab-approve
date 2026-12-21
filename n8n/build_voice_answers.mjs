@@ -45,6 +45,11 @@
 // when_said now | tmr | week | date з її слів. Сказала час → бот сам запускає гілку «Сьогодні/Завтра» для кожного поста (виклик цього ж
 // WF синтетичним callback st_now_/st_tmr_<id> + tl_at {date, time} + tl_quiet, по черзі). Не сказала → кнопки під кожним постом.
 // Підбірку (collection jsonb) з 19.12 одразу робить «Collection Build (sub)» (сет K, n8n/build_collection.mjs); WF-018 її не бере. Пости з історій — Instagram (feed, 1 фото).
+// «🖼 Обкладинка для свого рілса» (21.12, SQL 033, варіант А): відео / фото з підписом «обкладинка» (або «обкладинка» у відповідь
+// на своє відео / фото) → чернетка video_drafts kind 'cover' з intake.state queued → «Роблю обкладинку…» → воркер VPS
+// montage-test/cover_intake.py: кадри, заголовок, прев'ю з кнопкою «Відкрити обкладинку» (startapp=cover_<id>) → редактор в апці.
+// Відео / фото без підпису (не альбом) → «Зробити з цього обкладинку?» з кнопкою cover_go (вона бере файл з reply_to цього питання).
+// Файл > 20 МБ — бот не скачає: просимо надіслати не файлом або скрін. «обкладинка» без файлу — підказка, як зробити.
 // Тестова копія: node n8n/build_voice_answers.mjs test-create → test-update <id> (свій вебхук, у файли не пише).
 import { readFileSync, writeFileSync } from 'node:fs'
 import { STORY_HINT_JS, STORY_MARK_RE } from './story_prompt.mjs'
@@ -177,6 +182,22 @@ if (!planId && r) {
     if (mn) { how = mn[1]; try { nhName = decodeURIComponent(mn[2]).trim(); } catch (err) { nhName = ''; } break; }
   }
 }
+// «🖼 Обкладинка для свого рілса» (SQL 033): відео / фото (або файл-відео / файл-фото) → що качати воркеру
+const coverOf = (x) => {
+  if (!x) return null;
+  const doc = x.document && /^(video|image)\\//i.test(String(x.document.mime_type || '')) ? x.document : null;
+  if (x.video) return { type: 'video', file_id: x.video.file_id, file_size: Number(x.video.file_size || 0), mime: x.video.mime_type || 'video/mp4', msg_id: x.message_id, text: String(x.caption || '') };
+  if (doc) return { type: /^video/i.test(doc.mime_type) ? 'video' : 'photo', file_id: doc.file_id, file_size: Number(doc.file_size || 0), mime: doc.mime_type, msg_id: x.message_id, text: String(x.caption || '') };
+  if (Array.isArray(x.photo) && x.photo.length) { const ph = x.photo[x.photo.length - 1]; return { type: 'photo', file_id: ph.file_id, file_size: Number(ph.file_size || 0), mime: 'image/jpeg', msg_id: x.message_id, text: String(x.caption || '') }; }
+  return null;
+};
+const coverWord = !cq && /обкладинк/i.test(text);
+let cover = null;
+if (cbData === 'cover_go') cover = coverOf(cq.message && cq.message.reply_to_message);
+else if (!cq && coverOf(m)) cover = coverWord ? coverOf(m) : null;
+else if (coverWord && r && coverOf(r)) cover = { ...coverOf(r), text };   // «обкладинка …» у відповідь на своє відео / фото
+// без підпису, не альбом, не відповідь на питання бота — спитати, чи зробити обкладинку
+const coverOffer = !cq && !coverWord && !!coverOf(m) && !m.media_group_id && how === 'none';
 let route = 'ignore', mediaText = null, hvBranch = null;
 if (!m.chat || !m.from || m.from.is_bot) route = 'ignore';
 else if (vp) route = 'vpub';
@@ -187,6 +208,10 @@ else if (how === 'vo') route = 'vo';
 else if (st) route = 'ask';
 else if (phr) route = 'photo_ready';
 else if (cbData === 'isl_ready') { route = islandReady ? 'media' : 'help'; if (islandReady) mediaText = 'острів готово, ' + islandReady; }
+else if (cbData === 'cover_go') route = cover ? 'cover' : 'cover_help';
+else if (cover) route = 'cover';
+else if (coverWord && !file) route = 'cover_help';
+else if (coverOffer) route = 'cover_offer';
 else if (hvText) { route = 'hv'; hvBranch = 'voice_session'; }
 else if (hvCancel && !file) { route = 'hv'; hvBranch = 'voice_cancel'; }
 else if (hvCmd && !file) { route = 'hv'; hvBranch = 'voice_start'; }
@@ -205,6 +230,7 @@ else if (how === 'story' && (file || text)) route = 'story';
 else if (file || (text && how === 'reply')) route = 'answer';
 else if (text) route = 'help';
 return [{ json: { route, plan_id: planId, video_id: videoId, story_id: sw ? sw[2].toLowerCase() : null, when: sw ? sw[1].toLowerCase() : null, audio, how, chat_id: m.chat ? String(m.chat.id) : '', from_id: m.from ? String(m.from.id) : '', text: file ? '' : text, file_id: file, callback_id: cq ? cq.id : null, pp_action: pp ? pp[1].toLowerCase() : null,
+  cover, msg_id: m.message_id || null,
   media_text: mediaText, nh_name: nhName, hv_branch: hvBranch, hv_text: hvText, hotel_id: phr ? phr[1].toUpperCase() : null, explicit_help: helpCmd || cbData === 'help', at, quiet: !!b.tl_quiet } }];`
 
 const resolve = `// Хто пише (лише Іра / Влад), до якого поста, які відкриті питання
@@ -220,6 +246,17 @@ const bot = String(s.bot_username || 'travellab_studio_bot').replace(/^@/, '');
 const out = { ...n, mini_app_url: base, supabase_url: String(s.supabase_url || '').replace(/\\/$/, ''), story_url: 'https://t.me/' + bot + '?start=story', admin_chat_id: String(s.admin_chat_id || ''),
   photo_url: 'https://t.me/' + bot + '?start=photo', tg_start: 'https://t.me/' + bot + '?start=', island_url: 'https://t.me/' + bot + '?start=island' };
 if (n.route === 'ignore' || !allowed.includes(n.from_id)) return [{ json: { ...out, route: 'ignore' } }];
+// «🖼 Обкладинка для свого рілса» (SQL 033): чернетка «лише обкладинка» + заявка воркеру (cover_intake.py). slug = чат + повідомлення:
+// Telegram повторив апдейт — той самий рядок, дубля нема (on_conflict=slug, ignore-duplicates)
+if (n.route === 'cover') {
+  const c = n.cover;
+  if (c.file_size > 20 * 1048576) return [{ json: { ...out, route: 'cover_big', cover_mb: Math.round(c.file_size / 1048576) } }];
+  return [{ json: { ...out, cover_row: { slug: 'cover_' + n.chat_id + '_' + c.msg_id, name: 'Своя обкладинка', format: 'reel', platform: 'instagram', place: '',
+    dur: 0, clean_path: '', web_path: '', poster_path: '', kind: 'cover', status: 'ready_for_review',
+    intake: { type: c.type, file_id: c.file_id, file_size: c.file_size || null, mime: c.mime, chat_id: n.chat_id, by: Number(n.from_id), msg_id: c.msg_id,
+      text: String(c.text || '').slice(0, 200), state: 'queued', at: new Date().toISOString() } } } }];
+}
+if (n.route === 'cover_help' || n.route === 'cover_offer') return [{ json: out }];
 // Розмова про готель відкрита (не closed, ≤ 24 год) → звичайне голосове / текст без reply і без команди йдуть у неї
 const ses = all('Supabase - Get Intake Session').filter(x => x.session_id && x.status !== 'closed')
   .sort((a, b) => String(b.updated_at || b.created_at || '').localeCompare(String(a.updated_at || a.created_at || '')))[0];
@@ -374,6 +411,21 @@ const what = (r.video.format === 'reel' ? 'Рілс' : 'Сторіз') + ' «' +
 const text = fail ? 'Не вдалось позначити 🙈 Відкрий відео в апці й натисни «✅ Виклала» там.'
   : ok ? 'Позначила ✅ ' + what + ' — опубліковано. Дякую!' : what + ' уже позначено як опубліковане ✓';
 return [{ json: { chat_id: r.chat_id, kind: 'button', text, url: r.video_url || r.mini_app_url, button: 'Відкрити відео' } }];`
+
+// «🖼 Обкладинка»: що відповісти одразу (кадри й прев'ю пришле воркер). Заявка не лягла (немає SQL 033 / збій) — просимо ще раз
+const coverText = `const r = $('Code - Resolve').first().json;
+const T = {
+  cover_help: 'Кинь у цей чат своє відео або фото й підпиши «обкладинка» 🖼\\nМожна одразу із заголовком: «обкладинка Мальдіви без поспіху».\\n\\nЗроблю обкладинку в стилі стрічки й дам кнопку, щоб змінити текст, кадр чи місце напису.',
+  cover_big: 'Файл завеликий для бота (' + (r.cover_mb || '20+') + ' МБ, бот приймає до 20). Надішли відео звичайним способом, не файлом — Telegram сам його стисне. Або скинь скрін кадру й підпиши «обкладинка».',
+};
+if (r.route !== 'cover') return [{ json: { chat_id: r.chat_id, text: T[r.route] || T.cover_help, reply_to: r.cover ? r.cover.msg_id : (r.msg_id || '') } }];
+const c = $json;
+const ok = c.statusCode >= 200 && c.statusCode < 300;
+const dup = ok && Array.isArray(c.body) && c.body.length === 0;
+const text = !ok ? 'Не вдалось прийняти 🙈 Спробуй ще раз за хвилинку — або скажи Владу.'
+  : dup ? 'Цю обкладинку вже роблю ✨'
+  : r.cover_row.intake.type === 'video' ? 'Отримала відео 🎬 Роблю обкладинку з його кадрів — пришлю за хвилину.' : 'Отримала фото 📷 Роблю обкладинку — пришлю за хвилину.';
+return [{ json: { chat_id: r.chat_id, text, reply_to: r.cover_row.intake.msg_id } }];`
 
 const resolveText = `// Текст відповіді: розшифровка голосового або текст як є
 const r = $('Code - Resolve').first().json;
@@ -980,7 +1032,7 @@ const coreNodes = [
   node('Code - Resolve', 'n8n-nodes-base.code', 2, 1760, { jsCode: resolve }, { executeOnce: true }),
   node('Switch - Route', 'n8n-nodes-base.switch', 3.2, 1980, {
     rules: { values: ['ask', 'answer', 'help', 'unresolved', 'gone', 'story_ask', 'story', 'video_ask', 'video_ready', 'vo_ask', 'vo', 'vo_gone', 'vpub', 'story_when',
-      'photo_ask', 'photo_pick', 'island_ask', 'island_pick', 'media', 'hv', 'photo_gone', 'ppost', 'nh'].map((k) => ({
+      'photo_ask', 'photo_pick', 'island_ask', 'island_pick', 'media', 'hv', 'photo_gone', 'ppost', 'nh', 'cover', 'cover_big', 'cover_help', 'cover_offer'].map((k) => ({
       conditions: { options: { caseSensitive: true, leftValue: '', typeValidation: 'strict', version: 2 }, combinator: 'and',
         conditions: [{ id: 'r-' + k, leftValue: '={{ $json.route }}', rightValue: k, operator: { type: 'string', operation: 'equals' } }] },
       renameOutput: true, outputKey: k,
@@ -1236,6 +1288,19 @@ const coreNodes = [
   ifNode('IF - Callback?', 550, '={{ !!$json.callback_id }}', { y: -Y }),
   node('Telegram - Answer Callback', 'n8n-nodes-base.telegram', 1.2, 600, { resource: 'callback', operation: 'answerQuery', queryId: '={{ $json.callback_id }}', additionalFields: {} },
     { ...tgc, onError: 'continueRegularOutput', y: -2 * Y }),
+  // «🖼 Обкладинка для свого рілса» — нижній ряд: заявка → «Роблю…» (відповіддю на її відео); підказка / завеликий файл; питання з кнопкою cover_go
+  rest('HTTP - Insert Cover', 2200, 'POST', "={{ $json.supabase_url }}/rest/v1/video_drafts?on_conflict=slug", '={{ JSON.stringify($json.cover_row) }}',
+    { prefer: 'resolution=ignore-duplicates,return=representation', y: 22 * Y }),
+  node('Code - Cover Text', 'n8n-nodes-base.code', 2, 2420, { jsCode: coverText }, { executeOnce: true, y: 22.5 * Y }),
+  node('Telegram - Cover Text', 'n8n-nodes-base.telegram', 1.2, 2640, {
+    chatId: '={{ $json.chat_id }}', text: '={{ $json.text }}',
+    additionalFields: { appendAttribution: false, disable_web_page_preview: true, reply_to_message_id: '={{ $json.reply_to }}' },
+  }, { ...tgc, onError: 'continueRegularOutput', y: 22.5 * Y }),
+  node('Telegram - Cover Offer', 'n8n-nodes-base.telegram', 1.2, 2200, {
+    chatId: '={{ $json.chat_id }}', text: 'Зробити з цього обкладинку для рілса? 🖼', replyMarkup: 'inlineKeyboard',
+    inlineKeyboard: { rows: [{ row: { buttons: [{ text: '🖼 Зробити обкладинку', additionalFields: { callback_data: 'cover_go' } }] } }] },
+    additionalFields: { appendAttribution: false, disable_web_page_preview: true, reply_to_message_id: '={{ $json.msg_id }}' },
+  }, { ...tgc, onError: 'continueRegularOutput', y: 23.5 * Y }),
   node('Execute - Data Answer', 'n8n-nodes-base.executeWorkflow', 1.2, 6820, {
     source: 'database', workflowId: { __rl: true, value: CFG.dataAnswerId, mode: 'id' }, mode: 'once', options: { waitForSubWorkflow: false },
   }, { onError: 'continueRegularOutput' }),
@@ -1276,7 +1341,13 @@ const coreConnections = {
     [{ node: 'Code - Simple Reply', type: 'main', index: 0 }],
     [{ node: 'HTTP - Post Action', type: 'main', index: 0 }],
     [{ node: 'Code - New Hotel Step', type: 'main', index: 0 }],
+    [{ node: 'HTTP - Insert Cover', type: 'main', index: 0 }],
+    [{ node: 'Code - Cover Text', type: 'main', index: 0 }],
+    [{ node: 'Code - Cover Text', type: 'main', index: 0 }],
+    [{ node: 'Telegram - Cover Offer', type: 'main', index: 0 }],
   ] },
+  'HTTP - Insert Cover': to('Code - Cover Text'),
+  'Code - Cover Text': to('Telegram - Cover Text'),
   'Code - Photo Step': to('IF - To Media?'),
   'Code - New Hotel Step': to('IF - To Media?'),
   'HTTP - List Islands': to('Code - Island Step'),
@@ -1401,7 +1472,7 @@ else {
     if (process.argv[4]) await send(process.argv[4], botWf(process.argv[3]))
   } else if (isTest) {
     if (CFG.hookPath === 'travellab-bot-update-test') throw new Error('тестова копія: задай TL_TEST_HOOK (шлях не має збігатися з продом)')
-    const t = { ...core, name: '[TEST] ' + core.name + ' · Сет L' }
+    const t = { ...core, name: '[TEST] ' + core.name + ' · ' + (process.env.TL_TEST_LABEL || 'Сет L') }
     await send(mode === 'test-update' ? process.argv[3] : null, t)
   }
 }

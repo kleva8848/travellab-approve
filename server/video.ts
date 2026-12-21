@@ -38,6 +38,8 @@ type DraftRow = {
   published_ref: { via?: string; posted_via?: string } | null
   // окрема обкладинка (SQL 025): що намальовано + чисті кадри-кандидати (montage-test/cover.py)
   cover_spec: CoverSpec | null; cover_cands: CoverCand[] | null
+  // SQL 033: 'cover' — лише обкладинка для рілса, який Іра змонтувала сама (бот → montage-test/cover_intake.py); intake — заявка з бота
+  kind: 'video' | 'cover'; intake: { state?: string; error?: string | null } | null
 }
 // Звук (сет 6, montage-test/music.py): трек Mixkit + точка старту; голос Іри з бота (file_id, тривалість після очистки)
 type Montage = { music?: { title: string; artist: string; mood: string } | null; voice?: { dur: number } | null }
@@ -53,7 +55,7 @@ export type CoverBg = { kind: 'frame'; t: number } | { kind: 'media'; media_id: 
 export type CoverSpec = { bg: CoverBg; kicker: string; title: string; y: number; wm: Plan['wm']; font?: 'cormorant' | 'tenor'; cap?: 'hand' | null }
 type CoverCand = { path: string; t: number; sharp?: number }
 
-const COLS = 'id, name, format, platform, place, hotel_id, dur, web_path, poster_path, shots, plan, status, scheduled_for, updated_at, final_path, cover_path, rendered_at, render_error, sent_at, remount, montage, caption, auto, nomusic_path, delivered_at, published_at, published_ref, cover_spec, cover_cands'
+const COLS = 'id, name, format, platform, place, hotel_id, dur, web_path, poster_path, shots, plan, status, scheduled_for, updated_at, final_path, cover_path, rendered_at, render_error, sent_at, remount, montage, caption, auto, nomusic_path, delivered_at, published_at, published_ref, cover_spec, cover_cands, kind, intake'
 
 // Фінал (SQL 019, montage-test/final_worker.py) застарів після будь-якої правки / зміни статусу → воркер рендерить заново
 // (і надіслане Ірі в чат для Instagram — нове відео прийде ще раз; SQL 022)
@@ -107,6 +109,10 @@ function view(d: DraftRow, urls: Map<string, string>, channel: boolean) {
     // обкладинка: збережена спека або та, що намалював би воркер; кандидати — лише ті, що вже підписані (у списку — нема)
     cover_spec: d.cover_spec ? { ...defaultCover(d), ...d.cover_spec, y: d.cover_spec.y ?? COVER_Y } : defaultCover(d),
     cover_cands: coverCands(d).flatMap((c) => (urls.has(c.path) ? [{ t: c.t, url: urls.get(c.path) as string }] : [])),
+    // лише обкладинка (SQL 033): апка відкриває одразу редактор обкладинки; cover_state — воркер ще робить кадри / не вийшло
+    kind: d.kind === 'cover' ? 'cover' as const : 'video' as const,
+    cover_state: d.kind === 'cover' ? (d.intake?.state ?? 'done') : null,
+    cover_error: d.kind === 'cover' ? (d.intake?.error ?? null) : null,
   }
 }
 
@@ -121,7 +127,7 @@ async function voiceLink(id: string): Promise<string | null> {
 
 // Список на «Сьогодні»: усе, крім пропущених; мініатюри кадрів не підписуємо — там лише постер
 export async function listVideos() {
-  const r = await db().from('video_drafts').select(COLS).neq('status', 'skipped').eq('platform', 'instagram').order('created_at', { ascending: false }).limit(30)
+  const r = await db().from('video_drafts').select(COLS).neq('status', 'skipped').eq('platform', 'instagram').eq('kind', 'video').order('created_at', { ascending: false }).limit(30)
   if (r.error) throw r.error
   const rows = (r.data ?? []) as DraftRow[]
   const [urls, channel] = await Promise.all([sign(rows.map((d) => d.poster_path)), channelOn()])
@@ -164,6 +170,14 @@ export async function draftMeta(id: string): Promise<{ n: number; dur: number; r
 }
 
 export const PUBLISHED_ERR = 'Це відео вже опубліковане — змінити його не можна.'
+export const COVER_ONLY_ERR = 'Це лише обкладинка — тут її можна змінити й надіслати в чат.'
+
+// Чернетка «лише обкладинка» (SQL 033)? Їй доступні тільки дії обкладинки та «не публікувати»
+export async function isCoverOnly(id: string): Promise<boolean> {
+  const r = await db().from('video_drafts').select('kind').eq('id', id).maybeSingle()
+  if (r.error) throw r.error
+  return (r.data as { kind?: string } | null)?.kind === 'cover'
+}
 
 // Підпис до поста: лише текст, без перемонтажу й без скидання готового відео (воркер підпис не рендерить)
 export async function saveCaption(id: string, raw: unknown) {

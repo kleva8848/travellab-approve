@@ -1,10 +1,11 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node'
 import { db, fail, requireUser } from '../server/http.js'
 import { failSchema } from '../server/schema.js'
-import { FINAL_RESET, PUBLISHED_ERR, ackRemount, cleanPlan, coverMedia, coverTitles, draftMeta, getVideo, listVideoGaps, listVideos, previewCover, requestRemount, resendFinal, rewriteCaption, saveCaption, saveCover, sendCover } from '../server/video.js'
+import { COVER_ONLY_ERR, FINAL_RESET, PUBLISHED_ERR, ackRemount, cleanPlan, coverMedia, coverTitles, draftMeta, getVideo, isCoverOnly, listVideoGaps, listVideos, previewCover, requestRemount, resendFinal, rewriteCaption, saveCaption, saveCover, sendCover } from '../server/video.js'
 import { markPosted, unmarkPosted } from '../server/video_publish.js'
 import { addRef, hideRef, listRefs, refUploadUrl, retryRef } from '../server/video_refs.js'
 
+const COVER_ACTIONS = new Set(['cover_preview', 'cover', 'cover_send', 'cover_media', 'cover_titles', 'skip', 'remount_ok'])
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 // Сторіз / рілс на перегляд (SQL 018 video_drafts).
@@ -64,6 +65,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
     const id = String(b.id ?? '')
     if (!UUID.test(id)) return void res.status(400).json({ error: 'bad id' })
+    // «лише обкладинка» (SQL 033): затвердити / перемонтувати / опублікувати нічого — лише обкладинка й «не публікувати»
+    if (!COVER_ACTIONS.has(String(b.action)) && (await isCoverOnly(id))) return void res.status(409).json({ error: COVER_ONLY_ERR })
     if (b.action === 'resend') {
       const r = await resendFinal(id, user.id)
       if (r === 'not_found') return void res.status(404).json({ error: 'not found' })

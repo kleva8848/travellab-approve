@@ -35,9 +35,10 @@ export default function App() {
     return m ? m[1] : null
   })
   // Відкрите відео (сторіз/рілс); список — окремо від черги: без SQL 018 блок просто не показується.
-  // З бота після голосового — startapp=video_<uuid> (WF-055, сет 6)
+  // З бота після голосового — startapp=video_<uuid> (WF-055, сет 6); «Відкрити обкладинку» свого рілса — startapp=cover_<uuid>
+  // (SQL 033, montage-test/cover_intake.py): той самий екран, для чернетки kind 'cover' він показує лише редактор обкладинки
   const [videoId, setVideoId] = useState<string | null>(() => {
-    const m = /^video_([0-9a-f-]{36})$/i.exec(startParam())
+    const m = /^(?:video|cover)_([0-9a-f-]{36})$/i.exec(startParam())
     return m ? m[1] : null
   })
   const [videos, setVideos] = useState<VideoList | null>(null)

@@ -96,6 +96,11 @@ export type VideoDraft = {
   // окрема обкладинка (SQL 025, сет 2): що намальовано (або що намалює воркер) + чисті кадри-кандидати для фону
   cover_spec?: CoverSpec
   cover_cands?: { t: number; url: string }[]
+  // SQL 033: 'cover' — лише обкладинка для свого рілса (Іра кинула відео / фото в бот зі словом «обкладинка»);
+  // cover_state — queued / running: воркер ще робить кадри; error — не вийшло (cover_error — чому)
+  kind?: 'video' | 'cover'
+  cover_state?: 'queued' | 'running' | 'done' | 'error' | null
+  cover_error?: string | null
 }
 // Обкладинка: фон — чистий кадр на t с або фото з бази (media_id, сет 3), kicker — надпис зверху, title — «*золоте* слово»,
 // y — висота центру тексту (1080×1920). Малює сервер (server/video_layers.ts coverJpeg) — і прев'ю, і файл у чат
@@ -232,11 +237,19 @@ const DEMO: VideoDraft[] = [
     texts: [{ id: 'c1', from: 1, to: 1, y: 820, scrim: 0.18, lines: [L('Мальдіви', 'word')] }],
     wm: { kind: 'wm2', pos: 'br', color: 'white' },
   },
+  // лише обкладинка (SQL 033): Іра кинула своє відео в бот — ?demo=1&startapp=cover_c0ffee00-0000-4000-8000-000000000001; у списку не показується
+  {
+    id: 'c0ffee00-0000-4000-8000-000000000001', kind: 'cover', cover_state: 'done', name: 'Місце, де тиша має звук', format: 'reel', platform: 'instagram',
+    place: 'Мальдіви', dur: 12.4, video: '', poster: '/demo/video/d1_1.jpg', cover: 0, status: 'ready_for_review', shots: [], texts: [],
+    wm: { kind: 'wm1', pos: 'br', color: 'white' },
+    cover_spec: { bg: { kind: 'frame', t: 4.2 }, kicker: 'Мальдіви', title: 'Місце, де *тиша* має звук', y: COVER_Y, wm: { kind: 'wm1', pos: 'br', color: 'white' } },
+    cover_cands: [{ t: 4.2, url: '/demo/video/d1_1.jpg' }, { t: 0.8, url: '/demo/video/d1_0.jpg' }, { t: 9.1, url: '/demo/video/d1_2.jpg' }],
+  },
 ]
 
 // Правки в демо живуть, поки відкрита апка (повернулась до списку — нічого не загубилось)
 const store = new Map(DEMO.map((d) => [d.id, structuredClone(d)]))
-export const demoVideos = () => [...store.values()].filter((d) => d.status !== 'skipped').map((d, i) => ({ ...d, ready: Boolean(d.final), ref_label: i === 0 ? 'Instagram' : null }))
+export const demoVideos = () => [...store.values()].filter((d) => d.status !== 'skipped' && d.kind !== 'cover').map((d, i) => ({ ...d, ready: Boolean(d.final), ref_label: i === 0 ? 'Instagram' : null }))
 // демо: підпис і «✅ Виклала» живуть у тому ж сховищі
 export const patchDemoVideo = (id: string, p: Partial<VideoDraft>) => { const d = store.get(id); if (d) store.set(id, { ...d, ...p }) }
 export const demoVideo = (id: string) => structuredClone(store.get(id) ?? DEMO[0])

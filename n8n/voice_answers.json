@@ -48,7 +48,7 @@
         0
       ],
       "parameters": {
-        "jsCode": "// Telegram update (з тригера бота або з тестового вебхука) → що хоче людина\nconst b = $json.body && typeof $json.body === 'object' && ($json.body.message || $json.body.callback_query || $json.body.update_id) ? $json.body : $json;\n// натиснута кнопка = та сама команда текстом\nconst CB = { video_ask: '/video', video_ready: 'відео готово', story: '/story', help: '/help', photo_hotel: '/photo', photo_island: '/island', hotel_voice: '/voice', hotel_new: '/newhotel', hv_cancel: '/cancel' };\nconst cq = b.callback_query || null;\nconst cbData = cq ? String(cq.data || '') : '';\n// «✅ Фото готово» під папкою готелю / острова (назва острова — у прихованому посиланні того ж повідомлення)\nconst phr = cbData.match(/^ph_ready_(HTL-\\d+)$/i);\nlet islandReady = null;\nif (cbData === 'isl_ready' && cq.message) {\n  for (const e of [...(cq.message.entities || []), ...(cq.message.caption_entities || [])]) {\n    const mi = String(e.url || '').match(/[?&]start=isl_(.+)$/);\n    if (mi) { try { islandReady = decodeURIComponent(mi[1]).trim(); } catch (err) { islandReady = null; } break; }\n  }\n}\n// кнопки під розмовою про готель → ті самі слова, що Іра писала текстом\nconst hvText = cbData === 'hv_done' ? 'все' : cbData === 'hv_ok' ? 'ок' : null;\n// «✅ Виклала» під відео, яке бот надіслав у слот (server/video_publish.ts)\nconst vp = cq ? String(cq.data || '').match(/^vpub_([0-9a-f-]{36})$/i) : null;\n// «Пост виклала?» (21.11, сет 1): кнопки ✅ Виклала / 📅 На завтра / ⏭ Не буду під запитом WF-050 → callback ppub_ / ptmr_ / pskip_ + id поста\nconst pp = cq ? String(cq.data || '').match(/^pp(pub|tmr|skip)_([0-9a-f-]{36})$/i) : null;\n// «🔥 Сьогодні / 📅 Завтра / 🗓 У план тижня» під записаною історією\nconst sw = cq ? String(cq.data || '').match(/^st_(now|tmr|week)_([0-9a-f-]{36})$/i) : null;\n// Сет L: роутер голосового викликає цей WF сам — callback без id + готові дата/час поста і без «✍️ Пишу…» (підсумок уже надіслано)\nconst at = b.tl_at && /^\\d{4}-\\d{2}-\\d{2}$/.test(String(b.tl_at.date || '')) && /^\\d{2}:\\d{2}$/.test(String(b.tl_at.time || '')) ? { date: b.tl_at.date, time: b.tl_at.time } : null;\nconst m = cq ? { chat: cq.message && cq.message.chat, from: cq.from, text: CB[cq.data] || '/help' } : (b.message || {});\nconst text = String(m.text || m.caption || '').trim();\nconst file = (m.voice && m.voice.file_id) || (m.audio && m.audio.file_id) || (m.video_note && m.video_note.file_id) || null;\nconst audio = (m.voice || m.audio) ? { file_id: (m.voice || m.audio).file_id, dur: Number((m.voice || m.audio).duration || 0) } : null;\nlet planId = null, how = 'none', videoId = null, nhName = '';\n// «🎙 Озвучити голосом» з апки: /start vo_<id> — голос до відео\nconst vo = text.match(/^\\/start(?:@\\w+)?\\s+vo_([0-9a-f-]{36})\\b/i);\nif (vo) videoId = vo[1].toLowerCase();\nif (vp) videoId = vp[1].toLowerCase();\nif (pp) planId = pp[2].toLowerCase();\nconst st = text.match(/^\\/start(?:@\\w+)?\\s+answer_([0-9a-f-]{36})\\b/i);\nif (st) { planId = st[1].toLowerCase(); how = 'start'; }\n// «Розповісти історію»: команда, deep link з апки/дайджесту або кнопка-текст\nconst storyCmd = /^\\/story(?:@\\w+)?$/i.test(text) || /^\\/start(?:@\\w+)?\\s+story$/i.test(text) || /розповісти історію/i.test(text);\n// «🎬 Відео»: посилання на Inbox і «відео готово» після завантаження\nconst videoCmd = /^\\/video(?:@\\w+)?$/i.test(text) || /^\\/start(?:@\\w+)?\\s+video$/i.test(text) || /^(🎬\\s*)?завантажити відео$/i.test(text);\nconst videoReady = /^(\\/videodone(?:@\\w+)?|відео\\s+готов[оі]?)[.!\\s]*$/i.test(text);\n// фото готелю / острова, голос про готель (переїхали з test_mergebot)\nconst photoCmd = /^\\/(photo|upload)(?:@\\w+)?$/i.test(text) || /^\\/start(?:@\\w+)?\\s+photo$/i.test(text);\nconst islandCmd = /^\\/island(?:@\\w+)?$/i.test(text) || /^\\/start(?:@\\w+)?\\s+island$/i.test(text);\nconst hvCmd = /^\\/voice(?:@\\w+)?$/i.test(text) || /^\\/start(?:@\\w+)?\\s+hotel$/i.test(text);\nconst hvCancel = /^\\/cancel(?:@\\w+)?$/i.test(text);\nconst hotelsCmd = /^\\/hotels(?:@\\w+)?$/i.test(text);\n// «➕ Новий готель» (сет 2, 21.11): /newhotel без назви або кнопка → кроки назва → (схожі) → країна; /newhotel Назва | Країна — одразу в Media Intake\nconst newCmd = /^\\/newhotel(?:@\\w+)?$/i.test(text) || /^\\/start(?:@\\w+)?\\s+newhotel$/i.test(text);\nconst mediaTyped = /^\\/(upload|island|newhotel)(?:@\\w+)?\\s+\\S/i.test(text) || /^(острів\\s+)?готово(?:[,:]\\s*|\\s+)\\S/i.test(text);\nconst helpCmd = /^\\/(help|start)(?:@\\w+)?$/i.test(text);\nconst r = m.reply_to_message;\nif (!planId && r) {\n  for (const e of [...(r.entities || []), ...(r.caption_entities || [])]) {\n    const u = String(e.url || '');\n    const mm = u.match(/post_([0-9a-f-]{36})/i);\n    if (mm) { planId = mm[1].toLowerCase(); how = 'reply'; break; }\n    const mv = u.match(/start=vo_([0-9a-f-]{36})/i);\n    if (mv) { videoId = mv[1].toLowerCase(); how = 'vo'; break; }\n    if (/[?&]start(?:app)?=story\\b/i.test(u)) { how = 'story'; break; }\n    if (/[?&]start=photo$/.test(u)) { how = 'photo'; break; }\n    if (/[?&]start=island$/.test(u)) { how = 'island'; break; }\n    if (/[?&]start=newhotel$/.test(u)) { how = 'nh'; break; }\n    const mn = u.match(/[?&]start=(nhc|nhd)_(.+)$/);\n    if (mn) { how = mn[1]; try { nhName = decodeURIComponent(mn[2]).trim(); } catch (err) { nhName = ''; } break; }\n  }\n}\nlet route = 'ignore', mediaText = null, hvBranch = null;\nif (!m.chat || !m.from || m.from.is_bot) route = 'ignore';\nelse if (vp) route = 'vpub';\nelse if (pp) route = 'ppost';\nelse if (sw) route = 'story_when';\nelse if (vo) route = 'vo_ask';\nelse if (how === 'vo') route = 'vo';\nelse if (st) route = 'ask';\nelse if (phr) route = 'photo_ready';\nelse if (cbData === 'isl_ready') { route = islandReady ? 'media' : 'help'; if (islandReady) mediaText = 'острів готово, ' + islandReady; }\nelse if (hvText) { route = 'hv'; hvBranch = 'voice_session'; }\nelse if (hvCancel && !file) { route = 'hv'; hvBranch = 'voice_cancel'; }\nelse if (hvCmd && !file) { route = 'hv'; hvBranch = 'voice_start'; }\nelse if (newCmd && !file) route = 'nh';\nelse if ((how === 'nh' || how === 'nhc' || how === 'nhd') && text && !file) route = 'nh';\nelse if (photoCmd && !file) route = 'photo_ask';\nelse if (islandCmd && !file) route = 'island_ask';\nelse if (hotelsCmd && !file) { route = 'media'; mediaText = '/hotels'; }\nelse if (mediaTyped && !file) { route = 'media'; mediaText = text; }\nelse if (how === 'photo' && text && !file) route = 'photo_pick';\nelse if (how === 'island' && text && !file) route = 'island_pick';\nelse if (videoCmd && !file) route = 'video_ask';\nelse if (videoReady && !file) route = 'video_ready';\nelse if (storyCmd && !file) route = 'story_ask';\nelse if (how === 'story' && (file || text)) route = 'story';\nelse if (file || (text && how === 'reply')) route = 'answer';\nelse if (text) route = 'help';\nreturn [{ json: { route, plan_id: planId, video_id: videoId, story_id: sw ? sw[2].toLowerCase() : null, when: sw ? sw[1].toLowerCase() : null, audio, how, chat_id: m.chat ? String(m.chat.id) : '', from_id: m.from ? String(m.from.id) : '', text: file ? '' : text, file_id: file, callback_id: cq ? cq.id : null, pp_action: pp ? pp[1].toLowerCase() : null,\n  media_text: mediaText, nh_name: nhName, hv_branch: hvBranch, hv_text: hvText, hotel_id: phr ? phr[1].toUpperCase() : null, explicit_help: helpCmd || cbData === 'help', at, quiet: !!b.tl_quiet } }];"
+        "jsCode": "// Telegram update (з тригера бота або з тестового вебхука) → що хоче людина\nconst b = $json.body && typeof $json.body === 'object' && ($json.body.message || $json.body.callback_query || $json.body.update_id) ? $json.body : $json;\n// натиснута кнопка = та сама команда текстом\nconst CB = { video_ask: '/video', video_ready: 'відео готово', story: '/story', help: '/help', photo_hotel: '/photo', photo_island: '/island', hotel_voice: '/voice', hotel_new: '/newhotel', hv_cancel: '/cancel' };\nconst cq = b.callback_query || null;\nconst cbData = cq ? String(cq.data || '') : '';\n// «✅ Фото готово» під папкою готелю / острова (назва острова — у прихованому посиланні того ж повідомлення)\nconst phr = cbData.match(/^ph_ready_(HTL-\\d+)$/i);\nlet islandReady = null;\nif (cbData === 'isl_ready' && cq.message) {\n  for (const e of [...(cq.message.entities || []), ...(cq.message.caption_entities || [])]) {\n    const mi = String(e.url || '').match(/[?&]start=isl_(.+)$/);\n    if (mi) { try { islandReady = decodeURIComponent(mi[1]).trim(); } catch (err) { islandReady = null; } break; }\n  }\n}\n// кнопки під розмовою про готель → ті самі слова, що Іра писала текстом\nconst hvText = cbData === 'hv_done' ? 'все' : cbData === 'hv_ok' ? 'ок' : null;\n// «✅ Виклала» під відео, яке бот надіслав у слот (server/video_publish.ts)\nconst vp = cq ? String(cq.data || '').match(/^vpub_([0-9a-f-]{36})$/i) : null;\n// «Пост виклала?» (21.11, сет 1): кнопки ✅ Виклала / 📅 На завтра / ⏭ Не буду під запитом WF-050 → callback ppub_ / ptmr_ / pskip_ + id поста\nconst pp = cq ? String(cq.data || '').match(/^pp(pub|tmr|skip)_([0-9a-f-]{36})$/i) : null;\n// «🔥 Сьогодні / 📅 Завтра / 🗓 У план тижня» під записаною історією\nconst sw = cq ? String(cq.data || '').match(/^st_(now|tmr|week)_([0-9a-f-]{36})$/i) : null;\n// Сет L: роутер голосового викликає цей WF сам — callback без id + готові дата/час поста і без «✍️ Пишу…» (підсумок уже надіслано)\nconst at = b.tl_at && /^\\d{4}-\\d{2}-\\d{2}$/.test(String(b.tl_at.date || '')) && /^\\d{2}:\\d{2}$/.test(String(b.tl_at.time || '')) ? { date: b.tl_at.date, time: b.tl_at.time } : null;\nconst m = cq ? { chat: cq.message && cq.message.chat, from: cq.from, text: CB[cq.data] || '/help' } : (b.message || {});\nconst text = String(m.text || m.caption || '').trim();\nconst file = (m.voice && m.voice.file_id) || (m.audio && m.audio.file_id) || (m.video_note && m.video_note.file_id) || null;\nconst audio = (m.voice || m.audio) ? { file_id: (m.voice || m.audio).file_id, dur: Number((m.voice || m.audio).duration || 0) } : null;\nlet planId = null, how = 'none', videoId = null, nhName = '';\n// «🎙 Озвучити голосом» з апки: /start vo_<id> — голос до відео\nconst vo = text.match(/^\\/start(?:@\\w+)?\\s+vo_([0-9a-f-]{36})\\b/i);\nif (vo) videoId = vo[1].toLowerCase();\nif (vp) videoId = vp[1].toLowerCase();\nif (pp) planId = pp[2].toLowerCase();\nconst st = text.match(/^\\/start(?:@\\w+)?\\s+answer_([0-9a-f-]{36})\\b/i);\nif (st) { planId = st[1].toLowerCase(); how = 'start'; }\n// «Розповісти історію»: команда, deep link з апки/дайджесту або кнопка-текст\nconst storyCmd = /^\\/story(?:@\\w+)?$/i.test(text) || /^\\/start(?:@\\w+)?\\s+story$/i.test(text) || /розповісти історію/i.test(text);\n// «🎬 Відео»: посилання на Inbox і «відео готово» після завантаження\nconst videoCmd = /^\\/video(?:@\\w+)?$/i.test(text) || /^\\/start(?:@\\w+)?\\s+video$/i.test(text) || /^(🎬\\s*)?завантажити відео$/i.test(text);\nconst videoReady = /^(\\/videodone(?:@\\w+)?|відео\\s+готов[оі]?)[.!\\s]*$/i.test(text);\n// фото готелю / острова, голос про готель (переїхали з test_mergebot)\nconst photoCmd = /^\\/(photo|upload)(?:@\\w+)?$/i.test(text) || /^\\/start(?:@\\w+)?\\s+photo$/i.test(text);\nconst islandCmd = /^\\/island(?:@\\w+)?$/i.test(text) || /^\\/start(?:@\\w+)?\\s+island$/i.test(text);\nconst hvCmd = /^\\/voice(?:@\\w+)?$/i.test(text) || /^\\/start(?:@\\w+)?\\s+hotel$/i.test(text);\nconst hvCancel = /^\\/cancel(?:@\\w+)?$/i.test(text);\nconst hotelsCmd = /^\\/hotels(?:@\\w+)?$/i.test(text);\n// «➕ Новий готель» (сет 2, 21.11): /newhotel без назви або кнопка → кроки назва → (схожі) → країна; /newhotel Назва | Країна — одразу в Media Intake\nconst newCmd = /^\\/newhotel(?:@\\w+)?$/i.test(text) || /^\\/start(?:@\\w+)?\\s+newhotel$/i.test(text);\nconst mediaTyped = /^\\/(upload|island|newhotel)(?:@\\w+)?\\s+\\S/i.test(text) || /^(острів\\s+)?готово(?:[,:]\\s*|\\s+)\\S/i.test(text);\nconst helpCmd = /^\\/(help|start)(?:@\\w+)?$/i.test(text);\nconst r = m.reply_to_message;\nif (!planId && r) {\n  for (const e of [...(r.entities || []), ...(r.caption_entities || [])]) {\n    const u = String(e.url || '');\n    const mm = u.match(/post_([0-9a-f-]{36})/i);\n    if (mm) { planId = mm[1].toLowerCase(); how = 'reply'; break; }\n    const mv = u.match(/start=vo_([0-9a-f-]{36})/i);\n    if (mv) { videoId = mv[1].toLowerCase(); how = 'vo'; break; }\n    if (/[?&]start(?:app)?=story\\b/i.test(u)) { how = 'story'; break; }\n    if (/[?&]start=photo$/.test(u)) { how = 'photo'; break; }\n    if (/[?&]start=island$/.test(u)) { how = 'island'; break; }\n    if (/[?&]start=newhotel$/.test(u)) { how = 'nh'; break; }\n    const mn = u.match(/[?&]start=(nhc|nhd)_(.+)$/);\n    if (mn) { how = mn[1]; try { nhName = decodeURIComponent(mn[2]).trim(); } catch (err) { nhName = ''; } break; }\n  }\n}\n// «🖼 Обкладинка для свого рілса» (SQL 033): відео / фото (або файл-відео / файл-фото) → що качати воркеру\nconst coverOf = (x) => {\n  if (!x) return null;\n  const doc = x.document && /^(video|image)\\//i.test(String(x.document.mime_type || '')) ? x.document : null;\n  if (x.video) return { type: 'video', file_id: x.video.file_id, file_size: Number(x.video.file_size || 0), mime: x.video.mime_type || 'video/mp4', msg_id: x.message_id, text: String(x.caption || '') };\n  if (doc) return { type: /^video/i.test(doc.mime_type) ? 'video' : 'photo', file_id: doc.file_id, file_size: Number(doc.file_size || 0), mime: doc.mime_type, msg_id: x.message_id, text: String(x.caption || '') };\n  if (Array.isArray(x.photo) && x.photo.length) { const ph = x.photo[x.photo.length - 1]; return { type: 'photo', file_id: ph.file_id, file_size: Number(ph.file_size || 0), mime: 'image/jpeg', msg_id: x.message_id, text: String(x.caption || '') }; }\n  return null;\n};\nconst coverWord = !cq && /обкладинк/i.test(text);\nlet cover = null;\nif (cbData === 'cover_go') cover = coverOf(cq.message && cq.message.reply_to_message);\nelse if (!cq && coverOf(m)) cover = coverWord ? coverOf(m) : null;\nelse if (coverWord && r && coverOf(r)) cover = { ...coverOf(r), text };   // «обкладинка …» у відповідь на своє відео / фото\n// без підпису, не альбом, не відповідь на питання бота — спитати, чи зробити обкладинку\nconst coverOffer = !cq && !coverWord && !!coverOf(m) && !m.media_group_id && how === 'none';\nlet route = 'ignore', mediaText = null, hvBranch = null;\nif (!m.chat || !m.from || m.from.is_bot) route = 'ignore';\nelse if (vp) route = 'vpub';\nelse if (pp) route = 'ppost';\nelse if (sw) route = 'story_when';\nelse if (vo) route = 'vo_ask';\nelse if (how === 'vo') route = 'vo';\nelse if (st) route = 'ask';\nelse if (phr) route = 'photo_ready';\nelse if (cbData === 'isl_ready') { route = islandReady ? 'media' : 'help'; if (islandReady) mediaText = 'острів готово, ' + islandReady; }\nelse if (cbData === 'cover_go') route = cover ? 'cover' : 'cover_help';\nelse if (cover) route = 'cover';\nelse if (coverWord && !file) route = 'cover_help';\nelse if (coverOffer) route = 'cover_offer';\nelse if (hvText) { route = 'hv'; hvBranch = 'voice_session'; }\nelse if (hvCancel && !file) { route = 'hv'; hvBranch = 'voice_cancel'; }\nelse if (hvCmd && !file) { route = 'hv'; hvBranch = 'voice_start'; }\nelse if (newCmd && !file) route = 'nh';\nelse if ((how === 'nh' || how === 'nhc' || how === 'nhd') && text && !file) route = 'nh';\nelse if (photoCmd && !file) route = 'photo_ask';\nelse if (islandCmd && !file) route = 'island_ask';\nelse if (hotelsCmd && !file) { route = 'media'; mediaText = '/hotels'; }\nelse if (mediaTyped && !file) { route = 'media'; mediaText = text; }\nelse if (how === 'photo' && text && !file) route = 'photo_pick';\nelse if (how === 'island' && text && !file) route = 'island_pick';\nelse if (videoCmd && !file) route = 'video_ask';\nelse if (videoReady && !file) route = 'video_ready';\nelse if (storyCmd && !file) route = 'story_ask';\nelse if (how === 'story' && (file || text)) route = 'story';\nelse if (file || (text && how === 'reply')) route = 'answer';\nelse if (text) route = 'help';\nreturn [{ json: { route, plan_id: planId, video_id: videoId, story_id: sw ? sw[2].toLowerCase() : null, when: sw ? sw[1].toLowerCase() : null, audio, how, chat_id: m.chat ? String(m.chat.id) : '', from_id: m.from ? String(m.from.id) : '', text: file ? '' : text, file_id: file, callback_id: cq ? cq.id : null, pp_action: pp ? pp[1].toLowerCase() : null,\n  cover, msg_id: m.message_id || null,\n  media_text: mediaText, nh_name: nhName, hv_branch: hvBranch, hv_text: hvText, hotel_id: phr ? phr[1].toUpperCase() : null, explicit_help: helpCmd || cbData === 'help', at, quiet: !!b.tl_quiet } }];"
       }
     },
     {
@@ -317,7 +317,7 @@
         0
       ],
       "parameters": {
-        "jsCode": "// Хто пише (лише Іра / Влад), до якого поста, які відкриті питання\nconst n = $('Code - Normalize').first().json;\nconst all = (x) => { try { return $(x).all().map(i => i.json).filter(j => j && Object.keys(j).length > 0 && !j.error); } catch (e) { return []; } };\nconst s = {};\nfor (const r of all('Supabase - Get Settings')) s[r.key] = r.value;\nconst aud = all('Supabase - Get Audiences');\nconst storyHint = () => {\n  const on = (Array.isArray(aud) ? aud : []).filter(a => a && a.code && a.active !== false)\n    .sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0) || String(a.code).localeCompare(String(b.code)));\n  const PERSONAS = on.length ? on.map(a => a.code) : ['P1', 'P2', 'P3', 'P4'];\n  const kyiv = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Kyiv', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());\n  const today = new Date(kyiv + 'T00:00:00Z');\n  const dow = (today.getUTCDay() + 6) % 7;\n  const weekStart = new Date(today.getTime() + ((dow === 0 ? 0 : 7 - dow) * 86400000));\n  const thu = new Date(weekStart.getTime() + 3 * 86400000);\n  const WEEK = 1 + Math.floor((thu - Date.UTC(thu.getUTCFullYear(), 0, 1)) / (7 * 86400000));\n  const persona = PERSONAS[WEEK % PERSONAS.length];\n  const a = on.find(x => x.code === persona);\n  let bank = s.story_prompts;\n  if (typeof bank === 'string') { try { bank = JSON.parse(bank); } catch (e) { bank = null; } }\n  const mine = (Array.isArray(bank) ? bank : []).filter(x => x && x.q && x.p === persona);\n  const any = (Array.isArray(bank) ? bank : []).filter(x => x && x.q && !x.p);\n  const list = mine.length ? mine : any;\n  const hint = list.length ? list[Math.floor(WEEK / PERSONAS.length) % list.length].q\n    : a ? 'Згадай клієнтів, схожих на «' + a.name + '». Що їм запамʼяталось найбільше — і чого вони не очікували?'\n    : 'Яка історія з поїздок — твоїх чи клієнтів — запамʼяталась останнім часом?';\n  return { persona, hint };\n};\nconst allowed = [s.ira_chat_id, s.admin_chat_id].filter(Boolean).map(String);\nconst base = String(s.mini_app_url || '').replace(/\\/$/, '');\nconst bot = String(s.bot_username || 'travellab_studio_bot').replace(/^@/, '');\nconst out = { ...n, mini_app_url: base, supabase_url: String(s.supabase_url || '').replace(/\\/$/, ''), story_url: 'https://t.me/' + bot + '?start=story', admin_chat_id: String(s.admin_chat_id || ''),\n  photo_url: 'https://t.me/' + bot + '?start=photo', tg_start: 'https://t.me/' + bot + '?start=', island_url: 'https://t.me/' + bot + '?start=island' };\nif (n.route === 'ignore' || !allowed.includes(n.from_id)) return [{ json: { ...out, route: 'ignore' } }];\n// Розмова про готель відкрита (не closed, ≤ 24 год) → звичайне голосове / текст без reply і без команди йдуть у неї\nconst ses = all('Supabase - Get Intake Session').filter(x => x.session_id && x.status !== 'closed')\n  .sort((a, b) => String(b.updated_at || b.created_at || '').localeCompare(String(a.updated_at || a.created_at || '')))[0];\nconst hvOpen = !!ses && Date.now() - new Date(ses.updated_at || ses.created_at).getTime() <= 24 * 3600 * 1000;\nif (hvOpen && ((n.route === 'help' && !n.explicit_help) || (n.route === 'answer' && n.how === 'none'))) return [{ json: { ...out, route: 'hv', hv_branch: 'voice_session' } }];\nif (n.route === 'hv' || n.route === 'media' || n.route === 'island_ask' || n.route === 'island_pick') return [{ json: out }];\nconst hotelList = () => all('Supabase - Get Hotels').filter(h => h.hotel_id && h.name)\n  .sort((a, b) => String(a.name).localeCompare(String(b.name), 'uk')).map(h => ({ id: h.hotel_id, name: h.name, country: h.country || '' }));\nif (n.route === 'photo_ask' || n.route === 'photo_pick' || n.route === 'nh') return [{ json: { ...out, hotels: hotelList() } }];\nif (n.route === 'photo_ready') {\n  const h = hotelList().find(x => x.id === n.hotel_id);\n  return [{ json: h ? { ...out, route: 'media', media_text: 'готово, ' + h.name } : { ...out, route: 'photo_gone' } }];\n}\nif (n.route === 'video_ask' || n.route === 'video_ready') return [{ json: out }];\nif (n.route === 'story_ask') return [{ json: { ...out, ...storyHint() } }];\nif (n.route === 'story') return [{ json: out }];\nif (n.route === 'story_when') {\n  // Сет L (19.12): пост з історії — Instagram-пост (feed, 1 фото готелю), бо апка з 08.12 показує лише Instagram.\n  // Дата й час: завтра — час IG за замовчуванням (settings.slot_times перекриває, як server/schedule.ts); сьогодні — не раніше\n  // ніж за годину від зараз (кругла година), не пізніше 23:00. Роутер голосового передає готові дату й час (n.at). Іра змінить у календарі апки\n  const story = all('Supabase - Get Story')[0] || null;\n  const now = DateTime.now().setZone('Europe/Kyiv');\n  let d = n.when === 'tmr' ? now.plus({ days: 1 }) : now;\n  let times = s.slot_times;\n  if (typeof times === 'string') { try { times = JSON.parse(times); } catch (e) { times = {}; } }\n  const def = /^([01]\\d|2[0-3]):[0-5]\\d$/.test(String((times || {}).instagram || '')) ? String(times.instagram) : '19:00';\n  let time = def;\n  if (n.at) { d = DateTime.fromISO(n.at.date, { zone: 'Europe/Kyiv' }); time = n.at.time; }\n  else if (n.when === 'now') {\n    let e = now.plus({ minutes: 60 });\n    if (e.minute || e.second || e.millisecond) e = e.startOf('hour').plus({ hours: 1 });\n    const t = e.hasSame(now, 'day') ? e.toFormat('HH:mm') : '23:00';\n    if (t > def) time = t > '23:00' ? '23:00' : t;\n  }\n  const date = d.toFormat('yyyy-MM-dd');\n  const days = Math.round(d.startOf('day').diff(now.startOf('day'), 'days').days);\n  const WD = ['понеділок', 'вівторок', 'середу', 'четвер', 'пʼятницю', 'суботу', 'неділю'];\n  const day_word = days <= 0 ? 'сьогодні' : days === 1 ? 'завтра' : WD[d.weekday - 1];\n  const choice = n.when === 'week' ? 'week' : days <= 0 ? 'now' : days === 1 ? 'tmr' : 'date';\n  const plan_row = story ? {\n    day: ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Нд'][d.weekday - 1], platform: 'instagram', slot_type: 'feed',\n    pillar: story.pillar || 'personal_experience', tour_id: null, hotel_id: story.hotel_id || null, story_id: story.id, pair_key: null,\n    note: null, status: 'draft', week_start: d.startOf('week').toFormat('yyyy-MM-dd'), scheduled_for: date, slot_time: time, review_status: 'generating'\n  } : null;\n  return [{ json: { ...out, story, date, date_label: d.toFormat('dd.MM'), time, day_word, choice, plan_row } }];\n}\nif (n.route === 'ppost') {\n  // ✅ Виклала → published; 📅 На завтра → дата +1 день; ⏭ Не буду → skipped. Лише для ще затверджених (повторне натискання нічого не ламає)\n  const p = all('Supabase - Get Plans')[0] || {};\n  const hn = ((p.hotel_id && all('Supabase - Get Hotels').find(h => h.hotel_id === p.hotel_id)) || {}).name;\n  const tn = ((p.tour_id && all('Supabase - Get Tours').find(t => t.tour_id === p.tour_id)) || {}).title;\n  const nowK = DateTime.now().setZone('Europe/Kyiv');\n  const stamp = new Date().toISOString();\n  const row = n.pp_action === 'pub' ? { review_status: 'published', published_at: stamp, updated_at: stamp }\n    : n.pp_action === 'tmr' ? { scheduled_for: nowK.plus({ days: 1 }).toFormat('yyyy-MM-dd'), updated_at: stamp }\n    : { review_status: 'skipped', updated_at: stamp };\n  return [{ json: { ...out, pp: { id: n.plan_id, action: n.pp_action, title: hn || tn || p.pillar || 'пост', tmr: nowK.plus({ days: 1 }).toFormat('dd.MM') }, row,\n    post_url: base ? base + '/?startapp=post_' + n.plan_id : base } }];\n}\nif (n.route === 'vpub') {\n  const v = all('Supabase - Get Video Draft')[0] || null;\n  if (!v || v.status === 'skipped') return [{ json: { ...out, route: 'vo_gone' } }];\n  return [{ json: { ...out, video: { id: v.id, name: v.name, format: v.format, published_at: v.published_at || null },\n    row: { published_at: new Date().toISOString(), published_ref: { ...(v.published_ref || {}), posted_via: 'bot', posted_by: Number(n.from_id) } },\n    video_url: base ? base + '/?startapp=video_' + v.id : base } }];\n}\nif (n.route === 'vo_ask' || n.route === 'vo') {\n  const v = all('Supabase - Get Video Draft')[0] || null;\n  if (!v || v.status === 'skipped') return [{ json: { ...out, route: 'vo_gone' } }];\n  return [{ json: { ...out, video: { id: v.id, name: v.name, format: v.format, has_voice: !!(v.montage && v.montage.voice) },\n    vo_url: 'https://t.me/' + bot + '?start=vo_' + v.id, video_url: base ? base + '/?startapp=video_' + v.id : base } }];\n}\n\nconst reqs = all('Supabase - Get Open Requests');\nconst forPlan = (p) => reqs.filter(q => q.content_plan_id === p.id || (p.hotel_id && q.hotel_id === p.hotel_id) || (p.tour_id && q.tour_id === p.tour_id))\n  .sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));\nconst plans = all('Supabase - Get Plans');\nlet plan = n.plan_id ? plans.find(p => p.id === n.plan_id) || null : null;\nif (!plan && !n.plan_id && n.route === 'answer') {\n  // просто голосове, не відповідь на питання: якщо «бракує даних» рівно в одному пості — до нього\n  const c = plans.filter(p => p.review_status === 'needs_data' && !p.published_at && forPlan(p).length);\n  if (c.length === 1) plan = c[0];\n  // жодного поста з питаннями, а голосове є → це історія для постів\n  if (!c.length && n.file_id) return [{ json: { ...out, route: 'story', how: 'plain' } }];\n}\nif (n.route === 'help') return [{ json: { ...out, route: 'help' } }];\nif (!plan) return [{ json: { ...out, route: n.plan_id ? 'gone' : 'unresolved' } }];\n\nconst hotels = Object.fromEntries(all('Supabase - Get Hotels').map(h => [h.hotel_id, h]));\nconst tours = Object.fromEntries(all('Supabase - Get Tours').map(t => [t.tour_id, t]));\nconst plat = { telegram: 'Telegram', instagram: 'Instagram', threads: 'Threads' }[plan.platform] || plan.platform;\nconst title = ((plan.hotel_id && hotels[plan.hotel_id]) || {}).name || ((plan.tour_id && tours[plan.tour_id]) || {}).title || plan.pillar;\nconst qs = forPlan(plan).map(q => ({ id: q.id, field: q.field, question: q.question }));\nreturn [{ json: { ...out, plan, title: title + ' · ' + plat, questions: qs, post_url: base ? base + '/?startapp=post_' + plan.id : '' } }];"
+        "jsCode": "// Хто пише (лише Іра / Влад), до якого поста, які відкриті питання\nconst n = $('Code - Normalize').first().json;\nconst all = (x) => { try { return $(x).all().map(i => i.json).filter(j => j && Object.keys(j).length > 0 && !j.error); } catch (e) { return []; } };\nconst s = {};\nfor (const r of all('Supabase - Get Settings')) s[r.key] = r.value;\nconst aud = all('Supabase - Get Audiences');\nconst storyHint = () => {\n  const on = (Array.isArray(aud) ? aud : []).filter(a => a && a.code && a.active !== false)\n    .sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0) || String(a.code).localeCompare(String(b.code)));\n  const PERSONAS = on.length ? on.map(a => a.code) : ['P1', 'P2', 'P3', 'P4'];\n  const kyiv = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Kyiv', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());\n  const today = new Date(kyiv + 'T00:00:00Z');\n  const dow = (today.getUTCDay() + 6) % 7;\n  const weekStart = new Date(today.getTime() + ((dow === 0 ? 0 : 7 - dow) * 86400000));\n  const thu = new Date(weekStart.getTime() + 3 * 86400000);\n  const WEEK = 1 + Math.floor((thu - Date.UTC(thu.getUTCFullYear(), 0, 1)) / (7 * 86400000));\n  const persona = PERSONAS[WEEK % PERSONAS.length];\n  const a = on.find(x => x.code === persona);\n  let bank = s.story_prompts;\n  if (typeof bank === 'string') { try { bank = JSON.parse(bank); } catch (e) { bank = null; } }\n  const mine = (Array.isArray(bank) ? bank : []).filter(x => x && x.q && x.p === persona);\n  const any = (Array.isArray(bank) ? bank : []).filter(x => x && x.q && !x.p);\n  const list = mine.length ? mine : any;\n  const hint = list.length ? list[Math.floor(WEEK / PERSONAS.length) % list.length].q\n    : a ? 'Згадай клієнтів, схожих на «' + a.name + '». Що їм запамʼяталось найбільше — і чого вони не очікували?'\n    : 'Яка історія з поїздок — твоїх чи клієнтів — запамʼяталась останнім часом?';\n  return { persona, hint };\n};\nconst allowed = [s.ira_chat_id, s.admin_chat_id].filter(Boolean).map(String);\nconst base = String(s.mini_app_url || '').replace(/\\/$/, '');\nconst bot = String(s.bot_username || 'travellab_studio_bot').replace(/^@/, '');\nconst out = { ...n, mini_app_url: base, supabase_url: String(s.supabase_url || '').replace(/\\/$/, ''), story_url: 'https://t.me/' + bot + '?start=story', admin_chat_id: String(s.admin_chat_id || ''),\n  photo_url: 'https://t.me/' + bot + '?start=photo', tg_start: 'https://t.me/' + bot + '?start=', island_url: 'https://t.me/' + bot + '?start=island' };\nif (n.route === 'ignore' || !allowed.includes(n.from_id)) return [{ json: { ...out, route: 'ignore' } }];\n// «🖼 Обкладинка для свого рілса» (SQL 033): чернетка «лише обкладинка» + заявка воркеру (cover_intake.py). slug = чат + повідомлення:\n// Telegram повторив апдейт — той самий рядок, дубля нема (on_conflict=slug, ignore-duplicates)\nif (n.route === 'cover') {\n  const c = n.cover;\n  if (c.file_size > 20 * 1048576) return [{ json: { ...out, route: 'cover_big', cover_mb: Math.round(c.file_size / 1048576) } }];\n  return [{ json: { ...out, cover_row: { slug: 'cover_' + n.chat_id + '_' + c.msg_id, name: 'Своя обкладинка', format: 'reel', platform: 'instagram', place: '',\n    dur: 0, clean_path: '', web_path: '', poster_path: '', kind: 'cover', status: 'ready_for_review',\n    intake: { type: c.type, file_id: c.file_id, file_size: c.file_size || null, mime: c.mime, chat_id: n.chat_id, by: Number(n.from_id), msg_id: c.msg_id,\n      text: String(c.text || '').slice(0, 200), state: 'queued', at: new Date().toISOString() } } } }];\n}\nif (n.route === 'cover_help' || n.route === 'cover_offer') return [{ json: out }];\n// Розмова про готель відкрита (не closed, ≤ 24 год) → звичайне голосове / текст без reply і без команди йдуть у неї\nconst ses = all('Supabase - Get Intake Session').filter(x => x.session_id && x.status !== 'closed')\n  .sort((a, b) => String(b.updated_at || b.created_at || '').localeCompare(String(a.updated_at || a.created_at || '')))[0];\nconst hvOpen = !!ses && Date.now() - new Date(ses.updated_at || ses.created_at).getTime() <= 24 * 3600 * 1000;\nif (hvOpen && ((n.route === 'help' && !n.explicit_help) || (n.route === 'answer' && n.how === 'none'))) return [{ json: { ...out, route: 'hv', hv_branch: 'voice_session' } }];\nif (n.route === 'hv' || n.route === 'media' || n.route === 'island_ask' || n.route === 'island_pick') return [{ json: out }];\nconst hotelList = () => all('Supabase - Get Hotels').filter(h => h.hotel_id && h.name)\n  .sort((a, b) => String(a.name).localeCompare(String(b.name), 'uk')).map(h => ({ id: h.hotel_id, name: h.name, country: h.country || '' }));\nif (n.route === 'photo_ask' || n.route === 'photo_pick' || n.route === 'nh') return [{ json: { ...out, hotels: hotelList() } }];\nif (n.route === 'photo_ready') {\n  const h = hotelList().find(x => x.id === n.hotel_id);\n  return [{ json: h ? { ...out, route: 'media', media_text: 'готово, ' + h.name } : { ...out, route: 'photo_gone' } }];\n}\nif (n.route === 'video_ask' || n.route === 'video_ready') return [{ json: out }];\nif (n.route === 'story_ask') return [{ json: { ...out, ...storyHint() } }];\nif (n.route === 'story') return [{ json: out }];\nif (n.route === 'story_when') {\n  // Сет L (19.12): пост з історії — Instagram-пост (feed, 1 фото готелю), бо апка з 08.12 показує лише Instagram.\n  // Дата й час: завтра — час IG за замовчуванням (settings.slot_times перекриває, як server/schedule.ts); сьогодні — не раніше\n  // ніж за годину від зараз (кругла година), не пізніше 23:00. Роутер голосового передає готові дату й час (n.at). Іра змінить у календарі апки\n  const story = all('Supabase - Get Story')[0] || null;\n  const now = DateTime.now().setZone('Europe/Kyiv');\n  let d = n.when === 'tmr' ? now.plus({ days: 1 }) : now;\n  let times = s.slot_times;\n  if (typeof times === 'string') { try { times = JSON.parse(times); } catch (e) { times = {}; } }\n  const def = /^([01]\\d|2[0-3]):[0-5]\\d$/.test(String((times || {}).instagram || '')) ? String(times.instagram) : '19:00';\n  let time = def;\n  if (n.at) { d = DateTime.fromISO(n.at.date, { zone: 'Europe/Kyiv' }); time = n.at.time; }\n  else if (n.when === 'now') {\n    let e = now.plus({ minutes: 60 });\n    if (e.minute || e.second || e.millisecond) e = e.startOf('hour').plus({ hours: 1 });\n    const t = e.hasSame(now, 'day') ? e.toFormat('HH:mm') : '23:00';\n    if (t > def) time = t > '23:00' ? '23:00' : t;\n  }\n  const date = d.toFormat('yyyy-MM-dd');\n  const days = Math.round(d.startOf('day').diff(now.startOf('day'), 'days').days);\n  const WD = ['понеділок', 'вівторок', 'середу', 'четвер', 'пʼятницю', 'суботу', 'неділю'];\n  const day_word = days <= 0 ? 'сьогодні' : days === 1 ? 'завтра' : WD[d.weekday - 1];\n  const choice = n.when === 'week' ? 'week' : days <= 0 ? 'now' : days === 1 ? 'tmr' : 'date';\n  const plan_row = story ? {\n    day: ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Нд'][d.weekday - 1], platform: 'instagram', slot_type: 'feed',\n    pillar: story.pillar || 'personal_experience', tour_id: null, hotel_id: story.hotel_id || null, story_id: story.id, pair_key: null,\n    note: null, status: 'draft', week_start: d.startOf('week').toFormat('yyyy-MM-dd'), scheduled_for: date, slot_time: time, review_status: 'generating'\n  } : null;\n  return [{ json: { ...out, story, date, date_label: d.toFormat('dd.MM'), time, day_word, choice, plan_row } }];\n}\nif (n.route === 'ppost') {\n  // ✅ Виклала → published; 📅 На завтра → дата +1 день; ⏭ Не буду → skipped. Лише для ще затверджених (повторне натискання нічого не ламає)\n  const p = all('Supabase - Get Plans')[0] || {};\n  const hn = ((p.hotel_id && all('Supabase - Get Hotels').find(h => h.hotel_id === p.hotel_id)) || {}).name;\n  const tn = ((p.tour_id && all('Supabase - Get Tours').find(t => t.tour_id === p.tour_id)) || {}).title;\n  const nowK = DateTime.now().setZone('Europe/Kyiv');\n  const stamp = new Date().toISOString();\n  const row = n.pp_action === 'pub' ? { review_status: 'published', published_at: stamp, updated_at: stamp }\n    : n.pp_action === 'tmr' ? { scheduled_for: nowK.plus({ days: 1 }).toFormat('yyyy-MM-dd'), updated_at: stamp }\n    : { review_status: 'skipped', updated_at: stamp };\n  return [{ json: { ...out, pp: { id: n.plan_id, action: n.pp_action, title: hn || tn || p.pillar || 'пост', tmr: nowK.plus({ days: 1 }).toFormat('dd.MM') }, row,\n    post_url: base ? base + '/?startapp=post_' + n.plan_id : base } }];\n}\nif (n.route === 'vpub') {\n  const v = all('Supabase - Get Video Draft')[0] || null;\n  if (!v || v.status === 'skipped') return [{ json: { ...out, route: 'vo_gone' } }];\n  return [{ json: { ...out, video: { id: v.id, name: v.name, format: v.format, published_at: v.published_at || null },\n    row: { published_at: new Date().toISOString(), published_ref: { ...(v.published_ref || {}), posted_via: 'bot', posted_by: Number(n.from_id) } },\n    video_url: base ? base + '/?startapp=video_' + v.id : base } }];\n}\nif (n.route === 'vo_ask' || n.route === 'vo') {\n  const v = all('Supabase - Get Video Draft')[0] || null;\n  if (!v || v.status === 'skipped') return [{ json: { ...out, route: 'vo_gone' } }];\n  return [{ json: { ...out, video: { id: v.id, name: v.name, format: v.format, has_voice: !!(v.montage && v.montage.voice) },\n    vo_url: 'https://t.me/' + bot + '?start=vo_' + v.id, video_url: base ? base + '/?startapp=video_' + v.id : base } }];\n}\n\nconst reqs = all('Supabase - Get Open Requests');\nconst forPlan = (p) => reqs.filter(q => q.content_plan_id === p.id || (p.hotel_id && q.hotel_id === p.hotel_id) || (p.tour_id && q.tour_id === p.tour_id))\n  .sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));\nconst plans = all('Supabase - Get Plans');\nlet plan = n.plan_id ? plans.find(p => p.id === n.plan_id) || null : null;\nif (!plan && !n.plan_id && n.route === 'answer') {\n  // просто голосове, не відповідь на питання: якщо «бракує даних» рівно в одному пості — до нього\n  const c = plans.filter(p => p.review_status === 'needs_data' && !p.published_at && forPlan(p).length);\n  if (c.length === 1) plan = c[0];\n  // жодного поста з питаннями, а голосове є → це історія для постів\n  if (!c.length && n.file_id) return [{ json: { ...out, route: 'story', how: 'plain' } }];\n}\nif (n.route === 'help') return [{ json: { ...out, route: 'help' } }];\nif (!plan) return [{ json: { ...out, route: n.plan_id ? 'gone' : 'unresolved' } }];\n\nconst hotels = Object.fromEntries(all('Supabase - Get Hotels').map(h => [h.hotel_id, h]));\nconst tours = Object.fromEntries(all('Supabase - Get Tours').map(t => [t.tour_id, t]));\nconst plat = { telegram: 'Telegram', instagram: 'Instagram', threads: 'Threads' }[plan.platform] || plan.platform;\nconst title = ((plan.hotel_id && hotels[plan.hotel_id]) || {}).name || ((plan.tour_id && tours[plan.tour_id]) || {}).title || plan.pillar;\nconst qs = forPlan(plan).map(q => ({ id: q.id, field: q.field, question: q.question }));\nreturn [{ json: { ...out, plan, title: title + ' · ' + plat, questions: qs, post_url: base ? base + '/?startapp=post_' + plan.id : '' } }];"
       },
       "executeOnce": true
     },
@@ -884,6 +884,102 @@
               },
               "renameOutput": true,
               "outputKey": "nh"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "combinator": "and",
+                "conditions": [
+                  {
+                    "id": "r-cover",
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "cover",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ]
+              },
+              "renameOutput": true,
+              "outputKey": "cover"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "combinator": "and",
+                "conditions": [
+                  {
+                    "id": "r-cover_big",
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "cover_big",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ]
+              },
+              "renameOutput": true,
+              "outputKey": "cover_big"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "combinator": "and",
+                "conditions": [
+                  {
+                    "id": "r-cover_help",
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "cover_help",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ]
+              },
+              "renameOutput": true,
+              "outputKey": "cover_help"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "combinator": "and",
+                "conditions": [
+                  {
+                    "id": "r-cover_offer",
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "cover_offer",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ]
+              },
+              "renameOutput": true,
+              "outputKey": "cover_offer"
             }
           ]
         },
@@ -4058,6 +4154,136 @@
       "onError": "continueRegularOutput"
     },
     {
+      "id": "http-insert-cover",
+      "name": "HTTP - Insert Cover",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2200,
+        5720
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.supabase_url }}/rest/v1/video_drafts?on_conflict=slug",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "supabaseApi",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "Prefer",
+              "value": "resolution=ignore-duplicates,return=representation"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.cover_row) }}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "credentials": {
+        "supabaseApi": {
+          "id": "oj5JHcgmtpi0FPHx",
+          "name": "Travel Lab Test"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "code-cover-text",
+      "name": "Code - Cover Text",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2420,
+        5850
+      ],
+      "parameters": {
+        "jsCode": "const r = $('Code - Resolve').first().json;\nconst T = {\n  cover_help: 'Кинь у цей чат своє відео або фото й підпиши «обкладинка» 🖼\\nМожна одразу із заголовком: «обкладинка Мальдіви без поспіху».\\n\\nЗроблю обкладинку в стилі стрічки й дам кнопку, щоб змінити текст, кадр чи місце напису.',\n  cover_big: 'Файл завеликий для бота (' + (r.cover_mb || '20+') + ' МБ, бот приймає до 20). Надішли відео звичайним способом, не файлом — Telegram сам його стисне. Або скинь скрін кадру й підпиши «обкладинка».',\n};\nif (r.route !== 'cover') return [{ json: { chat_id: r.chat_id, text: T[r.route] || T.cover_help, reply_to: r.cover ? r.cover.msg_id : (r.msg_id || '') } }];\nconst c = $json;\nconst ok = c.statusCode >= 200 && c.statusCode < 300;\nconst dup = ok && Array.isArray(c.body) && c.body.length === 0;\nconst text = !ok ? 'Не вдалось прийняти 🙈 Спробуй ще раз за хвилинку — або скажи Владу.'\n  : dup ? 'Цю обкладинку вже роблю ✨'\n  : r.cover_row.intake.type === 'video' ? 'Отримала відео 🎬 Роблю обкладинку з його кадрів — пришлю за хвилину.' : 'Отримала фото 📷 Роблю обкладинку — пришлю за хвилину.';\nreturn [{ json: { chat_id: r.chat_id, text, reply_to: r.cover_row.intake.msg_id } }];"
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "telegram-cover-text",
+      "name": "Telegram - Cover Text",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        2640,
+        5850
+      ],
+      "parameters": {
+        "chatId": "={{ $json.chat_id }}",
+        "text": "={{ $json.text }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "disable_web_page_preview": true,
+          "reply_to_message_id": "={{ $json.reply_to }}"
+        }
+      },
+      "credentials": {
+        "telegramApi": {
+          "id": "n0IdHhMlzZgnnc7K",
+          "name": "TravelLab Ira Bot"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "telegram-cover-offer",
+      "name": "Telegram - Cover Offer",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        2200,
+        6110
+      ],
+      "parameters": {
+        "chatId": "={{ $json.chat_id }}",
+        "text": "Зробити з цього обкладинку для рілса? 🖼",
+        "replyMarkup": "inlineKeyboard",
+        "inlineKeyboard": {
+          "rows": [
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "🖼 Зробити обкладинку",
+                    "additionalFields": {
+                      "callback_data": "cover_go"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "additionalFields": {
+          "appendAttribution": false,
+          "disable_web_page_preview": true,
+          "reply_to_message_id": "={{ $json.msg_id }}"
+        }
+      },
+      "credentials": {
+        "telegramApi": {
+          "id": "n0IdHhMlzZgnnc7K",
+          "name": "TravelLab Ira Bot"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
       "id": "execute-data-answer",
       "name": "Execute - Data Answer",
       "type": "n8n-nodes-base.executeWorkflow",
@@ -4425,6 +4651,56 @@
         [
           {
             "node": "Code - New Hotel Step",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "HTTP - Insert Cover",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Code - Cover Text",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Code - Cover Text",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Telegram - Cover Offer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP - Insert Cover": {
+      "main": [
+        [
+          {
+            "node": "Code - Cover Text",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code - Cover Text": {
+      "main": [
+        [
+          {
+            "node": "Telegram - Cover Text",
             "type": "main",
             "index": 0
           }
