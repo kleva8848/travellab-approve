@@ -95,7 +95,7 @@ export type Version = {
   created_at: string
 }
 
-export type PhotoEdit = { text?: 'off' | 'top' | 'bottom'; look?: 'none'; crop?: 'centre' | 'north' | 'south'; title?: string; kicker?: string; veil?: 'more' | 'less'; bright?: 'up' | 'down'; size?: 'bigger' | 'smaller'; width?: 'wide' | 'narrow' }
+export type PhotoEdit = { text?: 'off' | 'on' | 'top' | 'bottom'; look?: 'none'; crop?: 'centre' | 'north' | 'south'; title?: string; kicker?: string; veil?: 'more' | 'less'; bright?: 'up' | 'down'; size?: 'bigger' | 'smaller'; width?: 'wide' | 'narrow' }
 // Водяний знак на фото поста: wm1 — горизонтальний (дефолт), wm3 — рукописний, off — без
 export type PostWm = 'wm1' | 'wm3' | 'off'
 export type RenderParams = {
@@ -144,7 +144,8 @@ export type CommentInput = { text: string; photo: string; chips_text: string[]; 
 export type PhotoItem = { path: string; width: number; height: number; preview?: string; dur?: number; mime?: string; size?: number }
 type ActionExtra = { items?: PhotoItem[]; reason?: string; answers?: { id: string; answer: string }[]; version_id?: string; slide_idx?: number; path?: string; mode?: 'replace' | 'add'; width?: number; height?: number; preview?: string; date?: string; time?: string; on?: boolean; media_id?: string; edit?: { [K in keyof PhotoEdit]?: PhotoEdit[K] | null }; wm?: PostWm; spec?: PhotoSpec | null; style?: StyleKey; kind?: 'photo' | 'video'; ext?: 'mov' | 'mp4' }
 // Стан тексту агента на фото (server/render.ts StoryNote): stale — n8n не відповів, updated — оновлено під правку тексту поста, lint — зауваження перевірки
-export type StoryNote = { stale: boolean; updated: boolean; lint: string[]; can_revert: boolean; reverted: boolean }
+// clean — пост без напису за брендбуком (ритм сітки 1 з 3); dropped — номери слайдів (з 0), де напис прибрано, бо не читався (Сет T1)
+export type StoryNote = { stale: boolean; updated: boolean; lint: string[]; can_revert: boolean; reverted: boolean; clean?: boolean; dropped?: number[] }
 type ActionResult = { ok: boolean; story?: StoryNote | null; wait?: boolean; error?: string; videos?: number; removed?: boolean; retried?: boolean; slides?: PreviewSlide[]; added?: number; inquiries?: number; queued?: boolean; remaining?: number; swapped?: boolean; path?: string; signed_url?: string; media_id?: string; photos?: number; photo_text?: string | null; version_no?: number; urls?: (string | null)[]; plan?: { scheduled_for?: string | null; slot_time?: string | null } }
 
 // «🎙 Розповісти історію»: посилання в бот, підказка тижня, скільки історій у черзі
@@ -380,10 +381,10 @@ export async function getVideos(): Promise<VideoList> {
 }
 
 // Відео-референс: посилання або файл (спершу ref_upload_url → PUT у Storage → ref_add з path)
-export async function addVideoRef(p: { url?: string; path?: string; note?: string }): Promise<VideoRef> {
+export async function addVideoRef(p: { url?: string; path?: string; paths?: string[]; note?: string }): Promise<VideoRef> {
   if (isDemo) {
     await wait(300)
-    const ref: VideoRef = { id: `demo-${Date.now()}`, url: p.url ?? null, file: Boolean(p.path), note: p.note ?? null, status: 'queued', step: null, need: null, error: null,
+    const ref: VideoRef = { id: `demo-${Date.now()}`, url: p.url ?? null, file: Boolean(p.path || p.paths?.length), files: p.paths?.length ?? (p.path ? 1 : 0), note: p.note ?? null, status: 'queued', step: null, need: null, error: null,
       draft_id: null, created_at: new Date().toISOString(), summary: null, shots: null, dur: null, why: null, verdict: null }
     demoVideoRefs.unshift(ref)
     return ref

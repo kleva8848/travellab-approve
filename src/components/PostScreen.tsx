@@ -468,8 +468,11 @@ export function PostScreen({ id, index, total, doneIds, order, onBack, onNext, o
   const storyNote = ready && ready.version === cur.id ? ready.story ?? null : null
   const curVideoReady = !curVideo || (curVs?.kind === 'video' && curVs.state === 'ready')
   const curEdit: PhotoEdit = (curMid && cur.render_params?.photo_edits?.[curMid]) || {}
+  // напису нема не з волі Іри: пост без напису за брендбуком або напис прибрано, бо не читався (Сет T1) → «Без тексту ✕» повертає його (text: on)
+  const curKeeps = curEdit.text === 'on' || curEdit.text === 'top' || curEdit.text === 'bottom' || curEdit.title !== undefined
   // Текст Іри з редактора на цьому фото — тоді «Текст вгору / вниз» не потрібні (текст стоїть, де вона поставила)
   const curSpec = (curMid && cur.render_params?.photo_spec?.[curMid]) || null
+  const autoNoText = !curKeeps && !curSpec && Boolean(storyNote && (storyNote.clean || (storyNote.dropped ?? []).includes(slide)))
   const editPhoto = async (edit: { [K in keyof PhotoEdit]?: PhotoEdit[K] | null }, done: string) => {
     if (!curMid) return
     if (!(await act('photo_edit', { media_id: curMid, edit }))) return
@@ -607,6 +610,8 @@ export function PostScreen({ id, index, total, doneIds, order, onBack, onNext, o
                     {storyNote.stale && <div>Текст на фото може не відповідати новому тексту поста — агент не відповів. Збережи текст ще раз, щоб спробувати знову, або поправ напис на фото сама.</div>}
                     {!storyNote.stale && storyNote.reverted && <div>Повернула попередній текст на фото.</div>}
                     {!storyNote.stale && storyNote.updated && !storyNote.reverted && <div>✦ Текст на фото оновлено під твій пост. Твої власні написи на фото не змінились.</div>}
+                    {storyNote.clean && <div>Цей пост без напису на фото — за брендбуком між постами з текстом стоять 2 фото без тексту. Хочеш напис — тисни «Без тексту ✕» під обкладинкою або напиши «поверни напис».</div>}
+                    {(storyNote.dropped ?? []).length > 0 && <div>На фото {(storyNote.dropped ?? []).map((i) => i + 1).join(', ')} напис прибрано: на цьому кадрі він не читався. Повернути — «Без тексту ✕» під фото або коментар «поверни напис».</div>}
                     {!storyNote.stale && storyNote.lint.length > 0 && <div>Агент не певен в цьому: {storyNote.lint.slice(0, 2).join('; ')}. Глянь підписи.</div>}
                     {storyNote.can_revert && view === 'new' && !published && (
                       <button className="mt-1 underline" disabled={busy} onClick={() => void storyRevert()}>{storyNote.reverted ? 'Повернути оновлений' : 'Повернути попередній'}</button>
@@ -622,7 +627,9 @@ export function PostScreen({ id, index, total, doneIds, order, onBack, onNext, o
                     <div className="qchips">
                       {curEdit.text === 'off'
                         ? <button className="on" disabled={busy} onClick={() => void editPhoto({ text: null }, 'Текст на фото повернула')}>Без тексту ✕</button>
-                        : <button disabled={busy} onClick={() => void editPhoto({ text: 'off' }, 'Прибрала текст з фото')}>Без тексту</button>}
+                        : autoNoText
+                          ? <button className="on" disabled={busy} onClick={() => void editPhoto({ text: 'on' }, 'Напис на фото повернула')}>Без тексту ✕</button>
+                          : <button disabled={busy} onClick={() => void editPhoto({ text: 'off' }, 'Прибрала текст з фото')}>Без тексту</button>}
                       {!curSpec && (['top', 'bottom'] as const).map((z) => (
                         <button key={z} className={curEdit.text === z ? 'on' : ''} disabled={busy}
                           onClick={() => void editPhoto({ text: curEdit.text === z ? null : z }, curEdit.text === z ? 'Текст — де вирішив агент' : z === 'top' ? 'Текст угорі' : 'Текст унизу')}>
