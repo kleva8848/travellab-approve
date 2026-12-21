@@ -6,7 +6,7 @@ import { mkdirSync, readFileSync as readFileSync3, writeFileSync } from "node:fs
 import { join as join3 } from "node:path";
 
 // server/render.ts
-import sharp4 from "sharp";
+import sharp6 from "sharp";
 
 // server/auth.ts
 var MAX_AGE_SEC = 24 * 60 * 60;
@@ -144,107 +144,62 @@ import { join } from "node:path";
 
 // brand/typography.json
 var typography_default = {
-  _: "\u0404\u0414\u0418\u041D\u0415 \u0414\u0416\u0415\u0420\u0415\u041B\u041E \u0428\u0420\u0418\u0424\u0422\u0406\u0412 TravelLab. \u0420\u0456\u0448\u0435\u043D\u043D\u044F \u0412\u043B\u0430\u0434\u0430 18.12.2026: Jost Light \u2014 \u0454\u0434\u0438\u043D\u0438\u0439 \u0448\u0440\u0438\u0444\u0442 \u0443\u0441\u044E\u0434\u0438 (\u0430\u043F\u043A\u0430, \u043F\u043E\u0441\u0442\u0438, \u043E\u0431\u043A\u043B\u0430\u0434\u0438\u043D\u043A\u0438, \u0432\u0456\u0434\u0435\u043E, \u0432\u043E\u0434\u044F\u043D\u0438\u0439 \u0437\u043D\u0430\u043A, \u0441\u0430\u0439\u0442). \u0406\u0454\u0440\u0430\u0440\u0445\u0456\u044F \u2014 \u0432\u0430\u0433\u043E\u044E, \u0440\u043E\u0437\u043C\u0456\u0440\u043E\u043C \u0456 \u043A\u0430\u043F\u0441\u043E\u043C \u0437 \u0440\u043E\u0437\u0440\u044F\u0434\u043A\u043E\u044E \u0432 \u043C\u0435\u0436\u0430\u0445 Jost. \u0420\u0435\u0434\u0430\u0433\u0443\u0432\u0430\u0442\u0438 \u0422\u0406\u041B\u042C\u041A\u0418 \u0442\u0443\u0442 (projects/travellab-brand), \u0434\u0430\u043B\u0456 `node sync.mjs` \u0440\u043E\u0437\u043A\u043B\u0430\u0434\u0430\u0454 \u043A\u043E\u043F\u0456\u0457 \u0432 \u0430\u043F\u043A\u0443 \u0439 \u0441\u0430\u0439\u0442.",
-  family: "Jost",
-  files: {
-    "300": "Jost-Light",
-    "400": "Jost-Regular",
-    "500": "Jost-Medium",
-    "600": "Jost-SemiBold"
-  },
-  metrics: {
-    space: 0.3,
-    asc: 1.07,
-    desc: 0.375
+  _: "\u0404\u0414\u0418\u041D\u0415 \u0414\u0416\u0415\u0420\u0415\u041B\u041E \u0428\u0420\u0418\u0424\u0422\u0406\u0412 TravelLab. \u0417 21.12.2026 \u2014 \u0433\u0430\u0439\u0434 \u0406\u0440\u0438 \xABQuiet Luxury / Full Photo Edition\xBB v1.0 (guide/guide.md): Playfair Display 400 + Playfair Display 700 + Montserrat 400, \u0440\u0456\u0432\u043D\u043E \u0442\u0440\u0438 \u0444\u0430\u0439\u043B\u0438, \u0456\u043D\u0448\u0438\u0445 \u0433\u0430\u0440\u043D\u0456\u0442\u0443\u0440 \u0456 \u0432\u0430\u0433 \u043D\u0435\u043C\u0430\u0454. \u0417\u0430\u043C\u0456\u043D\u044E\u0454 \xABJost \u0441\u043A\u0440\u0456\u0437\u044C\xBB (18.12, \u0430\u0440\u0445\u0456\u0432 \u2014 _archive_jost_2026-12-18/). \u0420\u0435\u0434\u0430\u0433\u0443\u0432\u0430\u0442\u0438 \u0422\u0406\u041B\u042C\u041A\u0418 \u0442\u0443\u0442, \u0434\u0430\u043B\u0456 `node sync.mjs` \u0440\u043E\u0437\u043A\u043B\u0430\u0434\u0430\u0454 \u043A\u043E\u043F\u0456\u0457 \u0432 \u0430\u043F\u043A\u0443.",
+  version: "quiet-luxury-1.0",
+  faces: {
+    playfair: { family: "Playfair Display", weight: 400, file: "PlayfairDisplay_400Regular", name: "Playfair", space: 0.249, asc: 1.082, desc: 0.251, sha256: "861f838d481d28cbbd4793e45dc02f01d04c81e06ed98ab2779ca152ace9f27b" },
+    "playfair-bold": { family: "Playfair Display", weight: 700, file: "PlayfairDisplay_700Bold", name: "Playfair Bold", space: 0.233, asc: 1.082, desc: 0.251, sha256: "4f3b87b5aa297eed5e5a48dbd9941356ca0313d4725b02c29a298cb042b7b31b" },
+    montserrat: { family: "Montserrat", weight: 400, file: "Montserrat_400Regular", name: "Montserrat", space: 0.262, asc: 0.968, desc: 0.251, sha256: "ef9cf99f0175bef530b88934bd904fcf56f773cec6fd4dfb8ccaf7ce2bbd395e" }
   },
   roles: {
-    display: {
-      weight: 300,
-      track: 0,
-      upper: false,
-      lh: 1.2,
-      note: "\u0437\u0430\u0433\u043E\u043B\u043E\u0432\u043E\u043A / \u043E\u0431\u043A\u043B\u0430\u0434\u0438\u043D\u043A\u0430 / \u0432\u0435\u043B\u0438\u043A\u0438\u0439 \u0440\u044F\u0434\u043E\u043A"
-    },
-    sub: {
-      weight: 400,
-      track: 0.01,
-      upper: false,
-      lh: 1.3,
-      note: "\u043F\u0456\u0434\u0437\u0430\u0433\u043E\u043B\u043E\u0432\u043E\u043A, \u043F\u0456\u0434\u043F\u0438\u0441, \u0446\u0438\u0442\u0430\u0442\u0430"
-    },
-    label: {
-      weight: 500,
-      track: 0.16,
-      upper: true,
-      lh: 1.3,
-      note: "\u043C\u0456\u0442\u043A\u0430 / \u043D\u0430\u0434\u043F\u0438\u0441 \u0437\u0432\u0435\u0440\u0445\u0443 / \u043D\u0430\u0432\u0456\u0433\u0430\u0446\u0456\u044F: \u043A\u0430\u043F\u0441 \u0437 \u0440\u043E\u0437\u0440\u044F\u0434\u043A\u043E\u044E"
-    },
-    body: {
-      weight: 300,
-      track: 0,
-      upper: false,
-      lh: 1.5,
-      note: "\u043E\u0441\u043D\u043E\u0432\u043D\u0438\u0439 \u0442\u0435\u043A\u0441\u0442"
-    },
-    cta: {
-      weight: 500,
-      track: 0.2,
-      upper: true,
-      lh: 1.3,
-      note: "\u0437\u0430\u043A\u043B\u0438\u043A / \u043A\u043D\u043E\u043F\u043A\u0430"
-    }
+    display: { face: "playfair", track: 0, upper: false, lh: 1.12, note: "HOTEL / EMOTION: \u043D\u0430\u0437\u0432\u0430 \u0433\u043E\u0442\u0435\u043B\u044E, \u0435\u043C\u043E\u0446\u0456\u0439\u043D\u0430 \u0444\u0440\u0430\u0437\u0430 (Playfair 400)" },
+    displayBold: { face: "playfair-bold", track: 0, upper: false, lh: 1.1, note: "GUIDE: \u043F\u0440\u0430\u043A\u0442\u0438\u0447\u043D\u0438\u0439 \u0433\u0456\u0434, \u0432\u0430\u0436\u043B\u0438\u0432\u0438\u0439 \u0444\u0430\u043A\u0442 (Playfair 700)" },
+    label: { face: "montserrat", track: 0.13, upper: true, lh: 1.25, note: "\u0440\u0443\u0431\u0440\u0438\u043A\u0430 / \u0433\u0435\u043E\u0433\u0440\u0430\u0444\u0456\u044F \u043D\u0430\u0434 \u0437\u0430\u0433\u043E\u043B\u043E\u0432\u043A\u043E\u043C: \u043A\u0430\u043F\u0441, \u0440\u043E\u0437\u0440\u044F\u0434\u043A\u0430 \u22485 px \u043D\u0430 38 px" },
+    sub: { face: "montserrat", track: 0, upper: false, lh: 1.3, note: "\u043F\u043E\u044F\u0441\u043D\u0435\u043D\u043D\u044F \u043F\u0456\u0434 \u0437\u0430\u0433\u043E\u043B\u043E\u0432\u043A\u043E\u043C, \u043F\u0456\u0434\u043F\u0438\u0441, \u0434\u0430\u0442\u0430, \u0446\u0456\u043D\u0430" },
+    body: { face: "montserrat", track: 0, upper: false, lh: 1.5, note: "\u043E\u0441\u043D\u043E\u0432\u043D\u0438\u0439 \u0442\u0435\u043A\u0441\u0442" },
+    cta: { face: "montserrat", track: 0.13, upper: true, lh: 1.25, note: "\u0437\u0430\u043A\u043B\u0438\u043A / \u043A\u043D\u043E\u043F\u043A\u0430" }
   },
-  legacyWeights: {
-    jost: 300,
-    cormorant: 300,
-    tenor: 400,
-    hand: 300
+  sizes: {
+    _: "\u0447\u0430\u0441\u0442\u043A\u0438 \u0448\u0438\u0440\u0438\u043D\u0438 \u043A\u0430\u0434\u0440\u0443 (\u0433\u0430\u0439\u0434: px \u043D\u0430 \u043F\u043E\u043B\u043E\u0442\u043D\u0456 1080)",
+    label: 0.035,
+    hotel: 0.092,
+    emotion: 0.1,
+    guide: 0.115,
+    description: 0.039
   },
-  legacyNote: "\u0421\u0442\u0430\u0440\u0456 \u0437\u0431\u0435\u0440\u0435\u0436\u0435\u043D\u0456 \u0441\u043F\u0435\u043A\u0438 \u0406\u0440\u0438 \u043C\u0430\u044E\u0442\u044C font: cormorant | tenor | hand \u2014 \u0432\u043E\u043D\u0438 \u043C\u0430\u043B\u044E\u044E\u0442\u044C\u0441\u044F Jost (\u0432\u0430\u0433\u0430 \u0437 legacyWeights); \u0440\u0443\u043A\u043E\u043F\u0438\u0441\u043D\u043E\u0457 \u043F\u0435\u0440\u0448\u043E\u0457 \u043B\u0456\u0442\u0435\u0440\u0438 \u0431\u0456\u043B\u044C\u0448\u0435 \u043D\u0435\u043C\u0430\u0454.",
-  forbidden: [
-    "Cormorant",
-    "Tenor",
-    "Marck",
-    "Prata",
-    "Buongiorno",
-    "Nunito",
-    "Playfair",
-    "Montserrat",
-    "Lora",
-    "Georgia"
-  ],
-  videoRoles: {
-    hook: "display",
-    title: "display",
-    word: "display",
-    num: "display",
-    sub: "sub",
-    label: "label"
-  },
+  colors: { light: "#F3EFE5", dark: "#243B3C", gradient: "#0B1415" },
+  legacyFaces: { jost: "playfair", cormorant: "playfair", tenor: "playfair", hand: "playfair" },
+  legacyNote: "\u0421\u0442\u0430\u0440\u0456 \u0437\u0431\u0435\u0440\u0435\u0436\u0435\u043D\u0456 \u0441\u043F\u0435\u043A\u0438 \u043C\u0430\u044E\u0442\u044C font: jost | cormorant | tenor | hand \u2014 \u0437\u0430\u0433\u043E\u043B\u043E\u0432\u043E\u043A \u043C\u0430\u043B\u044E\u0454\u0442\u044C\u0441\u044F Playfair 400. \u041D\u0430\u0434\u043F\u0438\u0441 \u0437\u0432\u0435\u0440\u0445\u0443 (kicker) \u0437\u0430\u0432\u0436\u0434\u0438 Montserrat 400 \u043A\u0430\u043F\u0441\u043E\u043C, \u0445\u043E\u0447 \u0431\u0438 \u0449\u043E \u0441\u0442\u043E\u044F\u043B\u043E \u0432 \u0441\u043F\u0435\u0446\u0456.",
+  forbidden: ["Jost", "Manrope", "Cormorant", "Tenor", "Marck", "Prata", "Buongiorno", "Nunito", "Lora", "Georgia"],
+  videoRoles: { hook: "display", title: "display", word: "displayBold", num: "display", sub: "sub", label: "label" },
   videoLh: 1.3
 };
 
 // server/typo.ts
 var TYPO = typography_default;
-var mk = (weight) => ({ name: typography_default.family, weight, space: typography_default.metrics.space, script: false, asc: typography_default.metrics.asc, desc: typography_default.metrics.desc });
-var FONT = {
-  jost: mk(typography_default.legacyWeights.jost),
-  cormorant: mk(typography_default.legacyWeights.cormorant),
-  tenor: mk(typography_default.legacyWeights.tenor),
-  hand: mk(typography_default.legacyWeights.hand)
+var def = (k) => {
+  const f = typography_default.faces[k];
+  return { name: f.family, weight: f.weight, space: f.space, script: false, asc: f.asc, desc: f.desc };
 };
-var weightOf = (font, role) => font === "jost" ? role === "kicker" ? typography_default.roles.label.weight : typography_default.roles.display.weight : (FONT[font] ?? FONT.jost).weight;
+var faceOf = (key) => key in typography_default.faces ? key : typography_default.legacyFaces[key] ?? "playfair";
+var FONT = Object.fromEntries(
+  [...Object.keys(typography_default.faces), ...Object.keys(typography_default.legacyFaces)].map((k) => [k, def(faceOf(k))])
+);
+var ROLE = Object.fromEntries(
+  Object.keys(typography_default.roles).map((r2) => [r2, { ...def(typography_default.roles[r2].face), track: typography_default.roles[r2].track, upper: typography_default.roles[r2].upper, lh: typography_default.roles[r2].lh }])
+);
+var fontOf = (font, role) => role === "kicker" ? ROLE.label : FONT[font] ?? FONT.playfair;
 var CAP = { font: "hand", scale: 2, drop: 0.42, kern: 0.03 };
 var CAP_OK = /* @__PURE__ */ new Set([..."\u0410\u0411\u0412\u0413\u0404\u0416\u0417\u0418\u0406\u0419\u041A\u041B\u041C\u041D\u041E\u041F\u0420\u0421\u0423\u0426\u0427\u0428\u0429\u042FABCDHIJKLMNOPQUWYZ"]);
 function capBox(titleFont, size, lh) {
-  const t = FONT[titleFont] ?? FONT.jost;
+  const t = FONT[titleFont] ?? FONT.playfair;
   const c = FONT[CAP.font];
   const cs = Math.round(size * CAP.scale);
   const mt = Math.round(((lh - t.asc - t.desc) / 2 + t.asc) * size + CAP.drop * size - ((1 - c.asc - c.desc) / 2 + c.asc) * cs);
   return { size: cs, mt, mb: Math.round(size * lh) - mt - cs, mr: Math.round(CAP.kern * size) };
 }
-var CREAM = "#F3EBDD";
-var GRAPH = "#2F2B27";
+var CREAM = typography_default.colors.light;
+var GRAPH = typography_default.colors.dark;
 var GOLD = "#C9B27C";
 var TRACK_UPPER = typography_default.roles.label.track;
 var GAP = 16 / 1080;
@@ -252,10 +207,10 @@ var fonts = null;
 function loadFonts() {
   if (!fonts) {
     const dir2 = join(process.cwd(), "server", "fonts");
-    fonts = Object.entries(typography_default.files).map(([w, file]) => ({
-      name: typography_default.family,
-      data: zeroWidth(readFileSync(join(dir2, `${file}.ttf`))),
-      weight: Number(w),
+    fonts = Object.values(typography_default.faces).map((f) => ({
+      name: f.family,
+      data: zeroWidth(readFileSync(join(dir2, `${f.file}.ttf`))),
+      weight: f.weight,
       style: "normal"
     }));
   }
@@ -300,7 +255,7 @@ function zeroWidth(src) {
   return b;
 }
 var el = (type, style, children) => ({ type, props: { style, children } });
-var typo1 = (s) => s.replace(/(\d)\s*([–—-])\s*(\d)/g, "$1$2\u2060$3").replace(new RegExp("(^|\\s)(\\p{L}{1,2})\\s+(?=\\S)", "gu"), "$1$2\xA0").replace(new RegExp("(^|\\s)(\\p{L}{1,2})\\s+(?=\\S)", "gu"), "$1$2\xA0");
+var typo1 = (s) => s.replace(/(\d)\s*([–—-])\s*(\d)/g, "$1$2$3").replace(new RegExp("(^|\\s)(\\p{L}{1,2})\\s+(?=\\S)", "gu"), "$1$2\xA0").replace(new RegExp("(^|\\s)(\\p{L}{1,2})\\s+(?=\\S)", "gu"), "$1$2\xA0");
 var typo = (s) => s.split("\n").map(typo1).join("\n");
 function blockLines(text) {
   let n = -1;
@@ -310,7 +265,7 @@ function blockLines(text) {
     const groups = [];
     let cur = [];
     ws.forEach((w, i) => {
-      cur.push({ text: w.replace(/(\d)([–—-])(\d)/g, "$1$2\u2060$3"), n: ++n });
+      cur.push({ text: w, n: ++n });
       if (!(new RegExp("^\\p{L}{1,2}$", "u").test(w) && i < ws.length - 1)) {
         groups.push(cur);
         cur = [];
@@ -331,16 +286,16 @@ async function textLayer(w, h, t, zone, frame, inset = 0, opts = {}) {
   const kids = [];
   if (t.kicker) {
     kids.push(el("div", {
-      fontFamily: TYPO.family,
-      fontWeight: TYPO.roles.label.weight,
+      fontFamily: ROLE.label.name,
+      fontWeight: ROLE.label.weight,
       fontSize: Math.round(inner * 0.026),
-      letterSpacing: `${TYPO.roles.label.track}em`,
+      letterSpacing: `${ROLE.label.track}em`,
       textTransform: "uppercase",
       marginBottom: Math.round(inner * 0.022),
       textShadow: shadow
     }, t.kicker));
   }
-  kids.push(el("div", { fontFamily: TYPO.family, fontWeight: TYPO.roles.display.weight, fontSize: titleSize, lineHeight: 1.18, textShadow: shadow, whiteSpace: "pre-line" }, typo(t.title)));
+  kids.push(el("div", { fontFamily: ROLE.display.name, fontWeight: ROLE.display.weight, fontSize: titleSize, lineHeight: 1.18, textShadow: shadow, whiteSpace: "pre-line" }, typo(t.title)));
   const pad = zone.zone === "top" ? { paddingTop: Math.round(frame + inset + (h - 2 * frame) * 0.08) } : { paddingBottom: Math.round(frame + inset + (h - 2 * frame) * 0.07) };
   const root = el("div", {
     width: w,
@@ -359,13 +314,13 @@ async function textLayer(w, h, t, zone, frame, inset = 0, opts = {}) {
   return sharp2(Buffer.from(svg)).png().toBuffer();
 }
 function specBlock(b, unit, gap, color, shadow) {
-  const f = FONT[b.font] ?? FONT.jost;
+  const f = fontOf(b.font, b.role);
   const size = Math.max(8, Math.round(b.size * unit));
   const upper = !f.script && b.cap === "upper";
   const track = upper ? TRACK_UPPER * size : 0;
   const sp = f.space * size + track;
   const gold = new Set(b.gold);
-  const base2 = { fontFamily: f.name, fontWeight: weightOf(b.font, b.role), fontSize: size, lineHeight: b.lh, letterSpacing: track, textTransform: upper ? "uppercase" : "none", color, textShadow: shadow };
+  const base2 = { fontFamily: f.name, fontWeight: f.weight, fontSize: size, lineHeight: b.lh, letterSpacing: track, textTransform: upper ? "uppercase" : "none", color, textShadow: shadow };
   const cap = capOf(b);
   const word = (w) => {
     const st = gold.has(w.n) ? { color: GOLD } : {};
@@ -422,7 +377,7 @@ async function swipeHint(w, frame, color) {
   const sw = Math.max(1.2, size * 0.055);
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${aw}" height="${ah}" viewBox="0 0 ${aw} ${ah}"><path d="M${sw} ${ah / 2}H${aw - sw}M${aw - ah * 0.5} ${sw}L${aw - sw} ${ah / 2}L${aw - ah * 0.5} ${ah - sw}" stroke="${ink}" stroke-width="${sw}" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
   const arrow = { type: "img", props: { width: aw, height: ah, src: `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`, style: { width: aw, height: ah, marginLeft: Math.round(size * 0.45) } } };
-  const f = FONT.jost;
+  const f = ROLE.sub;
   const W = Math.round(size * 8);
   const H = Math.round(size * 2);
   const root = el("div", { width: W, height: H, display: "flex", alignItems: "center", justifyContent: "center", color: ink }, [
@@ -434,11 +389,31 @@ async function swipeHint(w, frame, color) {
   return { png: data, w: info.width, h: info.height };
 }
 
+// server/presets.ts
+var S = TYPO.sizes;
+var KICKER = { font: "montserrat", size: S.label, lh: TYPO.roles.label.lh, cap: "upper" };
+var CAPTION = { font: "montserrat", size: S.description, lh: TYPO.roles.sub.lh, cap: null };
+var PRESETS = {
+  hotel: { kicker: KICKER, title: { font: "playfair", size: S.hotel, lh: 1.12, cap: null }, caption: CAPTION },
+  thought: { kicker: KICKER, title: { font: "playfair", size: S.emotion, lh: 1.08, cap: null }, caption: CAPTION },
+  guide: { kicker: KICKER, title: { font: "playfair-bold", size: S.guide, lh: 1.08, cap: null }, caption: CAPTION },
+  minimal: { kicker: null, title: { font: "playfair", size: S.hotel, lh: 1.12, cap: null }, caption: CAPTION }
+};
+
+// server/legible.ts
+import sharp3 from "sharp";
+var LEGIBLE_MIN = Number(process.env.TL_LEGIBLE_MIN) || 4;
+var lin = (v) => {
+  const c = v / 255;
+  return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+};
+var LUT = Float32Array.from({ length: 256 }, (_, i) => lin(i));
+
 // server/watermark.ts
 import { existsSync, readFileSync as readFileSync2 } from "node:fs";
 import { join as join2 } from "node:path";
 import satori2 from "satori";
-import sharp3 from "sharp";
+import sharp4 from "sharp";
 var GOLD2 = "#C9B27C";
 var SIZE = { wm1: 0.34, wm2: 0.26, wm3: 0.27 };
 var LIGHT_BG = 150;
@@ -459,7 +434,7 @@ function starSvg(color = GOLD2) {
 var starUrl = () => `data:image/svg+xml;base64,${Buffer.from(starSvg()).toString("base64")}`;
 var el2 = (type, style, children, extra = {}) => ({ type, props: { style, children, ...extra } });
 var star = (s, style = {}) => el2("img", { width: s, height: s, ...style }, void 0, { src: starUrl(), width: s, height: s });
-var caps = (text, size, spacing = "0.18em", style = {}) => el2("div", { fontFamily: TYPO.family, fontWeight: TYPO.roles.label.weight, fontSize: size, letterSpacing: spacing, textTransform: "uppercase", ...style }, text);
+var caps = (text, size, spacing = "0.18em", style = {}) => el2("div", { fontFamily: ROLE.label.name, fontWeight: ROLE.label.weight, fontSize: size, letterSpacing: spacing, textTransform: "uppercase", ...style }, text);
 function stubLayout(k) {
   const W = 600;
   if (k === "wm1") {
@@ -491,8 +466,8 @@ function stubLayout(k) {
         display: "flex",
         alignItems: "center",
         justifyContent: "center",
-        fontFamily: TYPO.family,
-        fontWeight: TYPO.roles.label.weight,
+        fontFamily: ROLE.label.name,
+        fontWeight: ROLE.label.weight,
         fontSize: fs,
         transform: `rotate(${a}deg)`
       }, ch === " " ? "\xA0" : ch);
@@ -508,7 +483,7 @@ function stubLayout(k) {
   }
   const root = el2("div", { width: W * 1.5, height: 260, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", color: GOLD2 }, [
     el2("div", { display: "flex", alignItems: "flex-start" }, [
-      el2("div", { fontFamily: TYPO.family, fontWeight: TYPO.roles.display.weight, fontSize: 114, lineHeight: 1 }, "Travel Lab"),
+      el2("div", { fontFamily: ROLE.display.name, fontWeight: ROLE.display.weight, fontSize: 114, lineHeight: 1 }, "Travel Lab"),
       star(40, { marginLeft: 10, marginTop: -6 })
     ]),
     caps("Private Travel Concierge", 27, "0.2em", { marginTop: 14 })
@@ -524,9 +499,9 @@ async function mark(k) {
   else {
     const { root, w, h } = stubLayout(k);
     const svg = await satori2(root, { width: w, height: h, fonts: loadFonts() });
-    png = await sharp3(Buffer.from(svg)).png().toBuffer();
+    png = await sharp4(Buffer.from(svg)).png().toBuffer();
   }
-  const out = await sharp3(png).ensureAlpha().trim({ threshold: 1 }).png().toBuffer().catch(() => sharp3(png).ensureAlpha().png().toBuffer());
+  const out = await sharp4(png).ensureAlpha().trim({ threshold: 1 }).png().toBuffer().catch(() => sharp4(png).ensureAlpha().png().toBuffer());
   marks.set(k, out);
   return out;
 }
@@ -547,32 +522,32 @@ function busy(g, gw, x0, y0, w, h) {
 }
 async function focusX(img, w, h, half) {
   const hh = Math.floor(h / 2);
-  const band = await sharp3(img).extract({ left: 0, top: half === "top" ? 0 : h - hh, width: w, height: hh }).resize({ width: 300 }).png().toBuffer({ resolveWithObject: true });
+  const band = await sharp4(img).extract({ left: 0, top: half === "top" ? 0 : h - hh, width: w, height: hh }).resize({ width: 300 }).png().toBuffer({ resolveWithObject: true });
   const win = 120;
-  const r2 = await sharp3(band.data).resize(win, band.info.height, { fit: "cover", position: sharp3.strategy.attention }).toBuffer({ resolveWithObject: true });
+  const r2 = await sharp4(band.data).resize(win, band.info.height, { fit: "cover", position: sharp4.strategy.attention }).toBuffer({ resolveWithObject: true });
   const info = r2.info;
   if (info.attentionX) return info.attentionX / 300;
   return (Math.abs(info.cropOffsetLeft ?? 90) + win / 2) / 300;
 }
 async function addWatermark(img, k, textZone, pad, inset = 0, layerOnly = false) {
-  const meta = await sharp3(img).metadata();
+  const meta = await sharp4(img).metadata();
   const w = meta.width ?? 0;
   const h = meta.height ?? 0;
   const base2 = Math.min(w, h);
   const mw = Math.round(base2 * SIZE[k]);
-  const m = await sharp3(await mark(k)).resize({ width: mw }).png().toBuffer({ resolveWithObject: true });
+  const m = await sharp4(await mark(k)).resize({ width: mw }).png().toBuffer({ resolveWithObject: true });
   const mh = m.info.height;
   const gap = pad + Math.round(base2 * 0.035);
   const ys = textZone === "bottom" ? [gap + inset] : [h - gap - inset - mh];
   const xs = [w - gap - mw, gap];
-  const S = 4;
-  const gw = Math.max(1, Math.round(w / S));
-  const gh = Math.max(1, Math.round(h / S));
-  const grey = await sharp3(img).resize(gw, gh, { fit: "fill" }).greyscale().raw().toBuffer();
+  const S2 = 4;
+  const gw = Math.max(1, Math.round(w / S2));
+  const gh = Math.max(1, Math.round(h / S2));
+  const grey = await sharp4(img).resize(gw, gh, { fit: "fill" }).greyscale().raw().toBuffer();
   let best = { x: xs[1], y: ys[0], score: Infinity };
   for (const y of ys) {
     for (const x of xs) {
-      const score = busy(grey, gw, Math.floor(x / S), Math.floor(y / S), Math.max(1, Math.floor(mw / S)), Math.max(1, Math.floor(mh / S))) * (x === xs[1] ? 1.08 : 1);
+      const score = busy(grey, gw, Math.floor(x / S2), Math.floor(y / S2), Math.max(1, Math.floor(mw / S2)), Math.max(1, Math.floor(mh / S2))) * (x === xs[1] ? 1.08 : 1);
       if (score < best.score) best = { x, y, score };
     }
   }
@@ -581,13 +556,13 @@ async function addWatermark(img, k, textZone, pad, inset = 0, layerOnly = false)
     const dist = xs.map((x) => Math.abs((x + mw / 2) / w - focus));
     if (Math.min(...dist) < 0.3) best.x = dist[0] > dist[1] ? xs[0] : xs[1];
   }
-  const gx = Math.floor(best.x / S), gy = Math.floor(best.y / S), gmw = Math.max(1, Math.floor(mw / S)), gmh = Math.max(1, Math.floor(mh / S));
+  const gx = Math.floor(best.x / S2), gy = Math.floor(best.y / S2), gmw = Math.max(1, Math.floor(mw / S2)), gmh = Math.max(1, Math.floor(mh / S2));
   let lum2 = 0;
   for (let y = gy; y < Math.min(gh, gy + gmh); y++) for (let x = gx; x < Math.min(gw, gx + gmw); x++) lum2 += grey[y * gw + x];
   lum2 /= gmw * gmh;
   const light = lum2 > LIGHT_BG;
   const noisy = busy(grey, gw, gx, gy, gmw, gmh) > BUSY_BG;
-  const alpha = await sharp3(m.data).extractChannel(3).raw().toBuffer();
+  const alpha = await sharp4(m.data).extractChannel(3).raw().toBuffer();
   const ink = light ? INK_ON_LIGHT : INK_ON_DARK;
   const tinted = Buffer.alloc(mw * mh * 4);
   for (let i = 0; i < mw * mh; i++) {
@@ -596,13 +571,13 @@ async function addWatermark(img, k, textZone, pad, inset = 0, layerOnly = false)
     tinted[i * 4 + 2] = ink[2];
     tinted[i * 4 + 3] = Math.min(255, Math.round(alpha[i] * 1.15));
   }
-  const markPng = await sharp3(tinted, { raw: { width: mw, height: mh, channels: 4 } }).png().toBuffer();
+  const markPng = await sharp4(tinted, { raw: { width: mw, height: mh, channels: 4 } }).png().toBuffer();
   const layers = [];
   if (noisy) {
     const vp = Math.round(Math.max(mw, mh) * 0.3);
     const vw = mw + vp * 2, vh = mh + vp * 2;
     const v = light ? 255 : 0;
-    const veil = await sharp3({ create: { width: vw, height: vh, channels: 4, background: { r: v, g: v, b: v, alpha: 0 } } }).composite([{ input: Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${vw}" height="${vh}"><ellipse cx="${vw / 2}" cy="${vh / 2}" rx="${mw / 2 + vp * 0.25}" ry="${mh / 2 + vp * 0.25}" fill="rgb(${v},${v},${v})" fill-opacity="${light ? 0.4 : 0.3}"/></svg>`) }]).blur(Math.max(1, vp * 0.6)).png().toBuffer();
+    const veil = await sharp4({ create: { width: vw, height: vh, channels: 4, background: { r: v, g: v, b: v, alpha: 0 } } }).composite([{ input: Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${vw}" height="${vh}"><ellipse cx="${vw / 2}" cy="${vh / 2}" rx="${mw / 2 + vp * 0.25}" ry="${mh / 2 + vp * 0.25}" fill="rgb(${v},${v},${v})" fill-opacity="${light ? 0.4 : 0.3}"/></svg>`) }]).blur(Math.max(1, vp * 0.6)).png().toBuffer();
     layers.push({ input: veil, left: Math.max(0, best.x - vp), top: Math.max(0, best.y - vp) });
   }
   if (!light) {
@@ -610,24 +585,29 @@ async function addWatermark(img, k, textZone, pad, inset = 0, layerOnly = false)
     const e = blur * 3;
     const rgba = Buffer.alloc(mw * mh * 4);
     for (let i = 0; i < mw * mh; i++) rgba[i * 4 + 3] = Math.round(alpha[i] * 0.7);
-    const shadow = await sharp3(rgba, { raw: { width: mw, height: mh, channels: 4 } }).extend({ top: e, bottom: e, left: e, right: e, background: { r: 0, g: 0, b: 0, alpha: 0 } }).blur(blur).png().toBuffer();
+    const shadow = await sharp4(rgba, { raw: { width: mw, height: mh, channels: 4 } }).extend({ top: e, bottom: e, left: e, right: e, background: { r: 0, g: 0, b: 0, alpha: 0 } }).blur(blur).png().toBuffer();
     layers.push({ input: shadow, left: Math.max(0, best.x - e), top: Math.max(0, best.y - e + 1) });
   }
   layers.push({ input: markPng, left: best.x, top: best.y });
-  const canvas = layerOnly ? sharp3({ create: { width: w, height: h, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } } }) : sharp3(img);
+  const canvas = layerOnly ? sharp4({ create: { width: w, height: h, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } } }) : sharp4(img);
   return canvas.composite(layers).png().toBuffer();
 }
 
-// server/render.ts
+// server/collection.ts
+import satori3 from "satori";
+import sharp5 from "sharp";
 var FRAME = 30 / 1080;
+
+// server/render.ts
+var FRAME2 = 30 / 1080;
 var FEED = { w: 1080, h: 1350 };
 var TG_LONG = 1600;
 var TG_VIDEO_LONG = 1280;
 var STORY = { w: 1080, h: 1920 };
 var STORY_SAFE = 0.09;
-var CROP = { centre: sharp4.gravity.centre, north: sharp4.gravity.north, south: sharp4.gravity.south };
+var CROP = { centre: sharp6.gravity.centre, north: sharp6.gravity.north, south: sharp6.gravity.south };
 async function base(src, platform, edit = {}, video = false) {
-  const { data, info } = await sharp4(src).rotate().toBuffer({ resolveWithObject: true });
+  const { data, info } = await sharp6(src).rotate().toBuffer({ resolveWithObject: true });
   let w = FEED.w;
   let h = FEED.h;
   if (platform === "telegram") {
@@ -644,11 +624,11 @@ async function base(src, platform, edit = {}, video = false) {
     h = STORY.h;
   }
   const inset = platform === "story" ? Math.round(h * STORY_SAFE) : 0;
-  const pad = Math.round((platform === "telegram" ? Math.max(w, h) : w) * FRAME);
+  const pad = Math.round((platform === "telegram" ? Math.max(w, h) : w) * FRAME2);
   const iw = w - 2 * pad;
   const ih = h - 2 * pad;
-  const position = edit.crop ? CROP[edit.crop] : sharp4.strategy.attention;
-  const crop = await sharp4(data).resize(iw, ih, { fit: "cover", position }).removeAlpha().toColourspace("srgb").raw().toBuffer();
+  const position = edit.crop ? CROP[edit.crop] : sharp6.strategy.attention;
+  const crop = await sharp6(data).resize(iw, ih, { fit: "cover", position }).removeAlpha().toColourspace("srgb").raw().toBuffer();
   return { w, h, pad, inset, iw, ih, crop };
 }
 async function videoSlideLayers(poster, platform, params = {}) {
@@ -680,7 +660,7 @@ async function videoSlideLayers(poster, platform, params = {}) {
     band = layer ? await textBand(layer, w, h, pad) : null;
     adj = { veil: edit.veil, bright: edit.bright };
   } else {
-    zone = text?.title ? await calmZone(await sharp4(crop, { raw: { width: iw, height: ih, channels: 3 } }).png().toBuffer(), hint) : null;
+    zone = text?.title ? await calmZone(await sharp6(crop, { raw: { width: iw, height: ih, channels: 3 } }).png().toBuffer(), hint) : null;
     layer = zone && text ? await textLayer(w, h, text, zone, pad, inset, { size: edit.size, width: edit.width }) : null;
     if (params.swipe && zone) layer = await withSwipe(layer, w, h, pad, inset, zone.text);
     band = layer ? await textBand(layer, w, h, pad) : null;
@@ -703,9 +683,9 @@ async function videoSlideLayers(poster, platform, params = {}) {
       v[o + 3] = a;
     }
   }
-  const veil = await sharp4(v, { raw: { width: w, height: h, channels: 4 } }).png().toBuffer();
-  let img = sharp4(toned, { raw: { width: iw, height: ih, channels: 3 } }).extend({ top: pad, bottom: pad, left: pad, right: pad, background: "#ffffff" });
-  if (layer) img = sharp4(await img.png().toBuffer()).composite([{ input: layer }]);
+  const veil = await sharp6(v, { raw: { width: w, height: h, channels: 4 } }).png().toBuffer();
+  let img = sharp6(toned, { raw: { width: iw, height: ih, channels: 3 } }).extend({ top: pad, bottom: pad, left: pad, right: pad, background: "#ffffff" });
+  if (layer) img = sharp6(await img.png().toBuffer()).composite([{ input: layer }]);
   const shot = await img.png().toBuffer();
   const wmLayer = params.wm ? await addWatermark(shot, params.wm, zone?.zone ?? null, pad, inset, true) : null;
   const f = Buffer.alloc(w * h * 4, 255);
@@ -713,9 +693,9 @@ async function videoSlideLayers(poster, platform, params = {}) {
   const overlays = [];
   if (layer) overlays.push({ input: layer });
   if (wmLayer) overlays.push({ input: wmLayer });
-  const frameImg = sharp4(f, { raw: { width: w, height: h, channels: 4 } });
-  const frame = await (overlays.length ? sharp4(await frameImg.png().toBuffer()).composite(overlays) : frameImg).png().toBuffer();
-  const preview = await sharp4(shot).composite(wmLayer ? [{ input: wmLayer }] : []).jpeg({ quality: 92 }).toBuffer();
+  const frameImg = sharp6(f, { raw: { width: w, height: h, channels: 4 } });
+  const frame = await (overlays.length ? sharp6(await frameImg.png().toBuffer()).composite(overlays) : frameImg).png().toBuffer();
+  const preview = await sharp6(shot).composite(wmLayer ? [{ input: wmLayer }] : []).jpeg({ quality: 92 }).toBuffer();
   return { frame, veil, geo: { w, h, pad, iw, ih, crop: edit.crop }, preview };
 }
 async function withSwipe(layer, w, h, pad, inset, color) {
@@ -727,14 +707,14 @@ async function withSwipe(layer, w, h, pad, inset, color) {
   let top = r2.y1 + gap;
   if (top + hint.h > h - pad - inset - Math.round(h * 0.03)) top = r2.y0 - gap - hint.h;
   top = Math.max(pad + inset, top);
-  return sharp4(layer).composite([{ input: hint.png, left: Math.round((w - hint.w) / 2), top }]).png().toBuffer();
+  return sharp6(layer).composite([{ input: hint.png, left: Math.round((w - hint.w) / 2), top }]).png().toBuffer();
 }
 async function textBand(layer, w, h, pad) {
   const r2 = await rows(layer, w, h);
   return r2 && { y0: Math.max(0, r2.y0 - pad), y1: Math.min(h - 2 * pad - 1, r2.y1 - pad) };
 }
 async function rows(layer, w, h) {
-  const a = await sharp4(layer).ensureAlpha().extractChannel(3).raw().toBuffer();
+  const a = await sharp6(layer).ensureAlpha().extractChannel(3).raw().toBuffer();
   let y0 = -1;
   let y1 = -1;
   for (let row = 0; row < h; row++) {
@@ -750,8 +730,9 @@ async function rows(layer, w, h) {
   }
   return y0 < 0 ? null : { y0, y1 };
 }
+var CLEAN_FROM = process.env.TL_CLEAN_FROM || "2026-12-20T21:00:00Z";
 async function agentSpec(b, t, hint, edit, look) {
-  const zone = await calmZone(await sharp4(b.crop, { raw: { width: b.iw, height: b.ih, channels: 3 } }).png().toBuffer(), edit.text === "top" || edit.text === "bottom" ? edit.text : hint);
+  const zone = await calmZone(await sharp6(b.crop, { raw: { width: b.iw, height: b.ih, channels: 3 } }).png().toBuffer(), edit.text === "top" || edit.text === "bottom" ? edit.text : hint);
   const mul = edit.size === "bigger" ? 1.2 : edit.size === "smaller" ? 0.85 : 1;
   const r4 = (v) => Math.round(v * 1e4) / 1e4;
   const L = t.small ? look.caption : look.title;
