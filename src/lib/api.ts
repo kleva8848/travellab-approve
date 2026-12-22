@@ -123,6 +123,10 @@ export type PreviewSlide =
   | { kind: 'photo'; url: string | null }
   | { kind: 'video'; media_id: string; state: 'preparing' | 'rendering' | 'ready' | 'error'; poster_url: string | null; url: string | null; dur: number | null; error: string | null }
 
+// Слайд підбірки з preview (правки Іри 22.12): що в кожній клітинці сітки 2×2; key — ключ слайда (знак), searching — агент шукає фото
+export type CollCell = { media_id: string; url: string | null }
+export type CollSlideView = { key: string; kind: 'cover' | 'item'; name: string; cells: CollCell[]; wm: boolean; searching: boolean; note: string | null }
+
 // «Бракує даних»: питання агента, на які чекаємо відповідь Іри
 export type Question = { id: string; field: string | null; question: string; why_needed: string | null }
 
@@ -144,11 +148,11 @@ export type PostDetail = {
 export type CommentInput = { text: string; photo: string; chips_text: string[]; chips_photo: string[] }
 
 export type PhotoItem = { path: string; width: number; height: number; preview?: string; dur?: number; mime?: string; size?: number }
-type ActionExtra = { items?: PhotoItem[]; reason?: string; answers?: { id: string; answer: string }[]; version_id?: string; slide_idx?: number; path?: string; mode?: 'replace' | 'add'; width?: number; height?: number; preview?: string; date?: string; time?: string; on?: boolean; media_id?: string; edit?: { [K in keyof PhotoEdit]?: PhotoEdit[K] | null }; wm?: PostWm; spec?: PhotoSpec | null; style?: StyleKey; kind?: 'photo' | 'video'; ext?: 'mov' | 'mp4' }
+type ActionExtra = { items?: PhotoItem[]; reason?: string; answers?: { id: string; answer: string }[]; version_id?: string; slide_idx?: number; path?: string; mode?: 'replace' | 'add'; width?: number; height?: number; preview?: string; date?: string; time?: string; on?: boolean; media_id?: string; edit?: { [K in keyof PhotoEdit]?: PhotoEdit[K] | null }; wm?: PostWm; spec?: PhotoSpec | null; style?: StyleKey; kind?: 'photo' | 'video'; ext?: 'mov' | 'mp4'; op?: 'swap' | 'own' | 'remove_cell' | 'remove_item' | 'wm'; cell?: number | null }
 // Стан тексту агента на фото (server/render.ts StoryNote): stale — n8n не відповів, updated — оновлено під правку тексту поста, lint — зауваження перевірки
 // clean — пост без напису за брендбуком (ритм сітки 1 з 3); dropped — номери слайдів (з 0), де напис прибрано, бо не читався (Сет T1)
 export type StoryNote = { stale: boolean; updated: boolean; lint: string[]; can_revert: boolean; reverted: boolean; clean?: boolean; dropped?: number[] }
-type ActionResult = { ok: boolean; story?: StoryNote | null; wait?: boolean; error?: string; videos?: number; removed?: boolean; retried?: boolean; slides?: PreviewSlide[]; added?: number; inquiries?: number; queued?: boolean; remaining?: number; swapped?: boolean; path?: string; signed_url?: string; media_id?: string; photos?: number; photo_text?: string | null; version_no?: number; urls?: (string | null)[]; plan?: { scheduled_for?: string | null; slot_time?: string | null } }
+type ActionResult = { ok: boolean; story?: StoryNote | null; wait?: boolean; error?: string; videos?: number; removed?: boolean; retried?: boolean; slides?: PreviewSlide[]; added?: number; inquiries?: number; queued?: boolean; remaining?: number; swapped?: boolean; path?: string; signed_url?: string; media_id?: string; photos?: number; photo_text?: string | null; version_no?: number; urls?: (string | null)[]; coll?: CollSlideView[]; done?: 'swapped' | 'added' | 'removed' | 'searching' | 'none' | 'wm'; message?: string; plan?: { scheduled_for?: string | null; slot_time?: string | null } }
 
 // «🎙 Розповісти історію»: посилання в бот, підказка тижня, скільки історій у черзі
 export type StoryInfo = { link: string; hint: string; queued: number }
@@ -185,7 +189,7 @@ export async function getPost(id: string): Promise<PostDetail> {
 export async function reviewAction(
   id: string,
   expected_version_no: number,
-  action: 'approve' | 'unapprove' | 'comment' | 'restore' | 'swap_photo' | 'upload_url' | 'add_photo' | 'send_to_chat' | 'edit_text' | 'publish' | 'unpublish' | 'preview' | 'reschedule' | 'skip' | 'unskip' | 'unmiss' | 'golden' | 'photo_edit' | 'send_story' | 'answer_data' | 'inquiry' | 'watermark' | 'photo_spec' | 'add_video' | 'remove_slide' | 'video_retry' | 'story_revert',
+  action: 'approve' | 'unapprove' | 'comment' | 'restore' | 'swap_photo' | 'upload_url' | 'add_photo' | 'send_to_chat' | 'edit_text' | 'publish' | 'unpublish' | 'preview' | 'reschedule' | 'skip' | 'unskip' | 'unmiss' | 'golden' | 'photo_edit' | 'send_story' | 'answer_data' | 'inquiry' | 'watermark' | 'photo_spec' | 'add_video' | 'remove_slide' | 'video_retry' | 'story_revert' | 'coll_edit',
   extra: Partial<CommentInput> & ActionExtra = {},
 ): Promise<ActionResult> {
   if (isDemo) {
@@ -599,10 +603,23 @@ const demo = (() => {
     mk('d3', 'Пт', 'threads', 'personal_take', null, [
       'Є готель, за яким я зараз уважно спостерігаю. З висновками не поспішаю — хочу побачити, як він покаже себе в перший сезон.',
     ], 'approved'),
+    // Підбірка (правки Іри 22.12): сітки 2×2, другий пункт без фото — як «Meliá Zanzibar»
+    { ...mk('d6', 'Сб', 'instagram', 'collection', null, [
+      'ZANZIBAR EDIT — 3 адреси.\n\nZuri — дизайн і приватність.\n\nMeliá — велика територія і вілли.\n\nBawe — приватний острів.',
+    ], 'ready_for_review', undefined, ['D-1', 'D-2', 'D-4']) },
     { ...mk('d5', 'Нд', 'telegram', 'hotel_place', 'Демо-готель на атолі', [
       'Тут найцінніше — тиша після восьмої вечора. Ресторан закривається рано, і острів належить гостям.\n\nДеталі на ваші дати — пишіть у приват.',
     ], 'published'), inquiries: 2 },
   ]
+  // демо-сітки підбірки d6: обкладинка + 3 пункти; запасні фото для «Інша фотка»
+  const coll: { name: string; cells: string[] }[] = [
+    { name: 'ZANZIBAR EDIT', cells: ['D-1'] }, { name: 'Zuri Zanzibar', cells: ['D-2', 'D-3', 'D-5', 'D-6'] }, { name: 'Meliá Zanzibar', cells: [] }, { name: 'Bawe Island', cells: ['D-4', 'D-3'] },
+  ]
+  const collSpare = ['D-3', 'D-5', 'D-6', 'D-2']
+  const collView = (): CollSlideView[] => coll.map((x, i) => ({
+    key: i ? `coll:${x.name}` : 'coll:cover', kind: i ? 'item' as const : 'cover' as const, name: x.name, wm: i > 0, searching: false, note: null,
+    cells: x.cells.map((m) => ({ media_id: m, url: media[m]?.url ?? null })),
+  }))
   const byId = (id: string) => {
     const p = posts.find((x) => x.plan.id === id)
     if (!p) throw new ApiError(404, 'not found')
@@ -676,6 +693,23 @@ const demo = (() => {
       if (action === 'publish') { p.plan.review_status = 'published'; p.plan.published_at = new Date().toISOString() }
       if (action === 'unpublish') { p.plan.review_status = 'approved'; p.plan.published_at = null }
       // Демо: після правки тексту руками показуємо позначку «оновлено під пост» і кнопку «повернути попередній»
+      if (action === 'preview' && p.plan.pillar === 'collection') return { ok: true as const, version_no: p.plan.version_no, urls: coll.map(() => null), slides: coll.map(() => ({ kind: 'photo' as const, url: null })), story: null, coll: collView() }
+      if (action === 'coll_edit') {
+        const i = extra.slide_idx ?? 0
+        const it = coll[i]
+        const c = extra.cell ?? null
+        const bump = () => { const prev = p.versions.at(-1)!; const n = p.versions.length + 1; p.versions.push({ ...prev, id: `${id}-v${n}`, version_no: n, image_v: prev.image_v + 1, trigger: 'photo_edit', comment_id: null }); p.plan.version_no = n; p.plan.current_version_id = `${id}-v${n}` }
+        if (extra.op === 'remove_item') { coll.splice(i, 1); bump(); return { ok: true as const, done: 'removed' as const, message: `«${it.name}» прибрала з підбірки` } }
+        if (extra.op === 'remove_cell' && c !== null) { it.cells.splice(c, 1); bump(); return { ok: true as const, done: 'removed' as const, message: `Фото ${c + 1} прибрала` } }
+        if (extra.op === 'wm') { bump(); return { ok: true as const, done: 'wm' as const, message: 'Знак змінено' } }
+        const fresh = extra.op === 'own' ? (extra.items ?? []).map(() => 'D-6') : collSpare.filter((m) => !it.cells.includes(m)).slice(0, it.cells.length ? 1 : 4)
+        if (!fresh.length) return { ok: true as const, done: 'searching' as const, message: `Шукаю нові фото для «${it.name}» — з'являться тут приблизно за хвилину` }
+        if (c !== null && c < it.cells.length) it.cells[c] = fresh[0]
+        else it.cells.push(...fresh)
+        it.cells = it.cells.slice(0, i ? 4 : 1)
+        bump()
+        return { ok: true as const, done: 'swapped' as const, message: `Поставила інше фото в «${it.name}»` }
+      }
       if (action === 'preview') {
         const edited = p.versions.at(-1)?.prompt_version === 'ira_edit'
         const rev = Boolean((p as { storyReverted?: boolean }).storyReverted)

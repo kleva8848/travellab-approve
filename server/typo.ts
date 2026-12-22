@@ -118,8 +118,10 @@ export const el = (type: string, style: Record<string, unknown>, children?: unkn
 
 // Типографіка старого шляху (текст агента): «2 – 4» → «2–4» (word joiner прибрано 21.12.2026: у Playfair / Montserrat його немає, малювався квадратик), короткі слова («у», «на», «та», «з»)
 // не висять у кінці рядка (нерозривний пробіл); \n — ручний перенос, типографіка по кожному рядку
+// Розділовий знак без пробілу перед ним (правка Іри 22.12: «Куди податись у січні ?» → знак питання сам падав на новий рядок)
+const PUNCT_ONLY = /^[?!.,:;…»)]+$/u
 const typo1 = (s: string) =>
-  s.replace(/(\d)\s*([–—-])\s*(\d)/g, '$1$2$3').replace(/(^|\s)(\p{L}{1,2})\s+(?=\S)/gu, '$1$2 ').replace(/(^|\s)(\p{L}{1,2})\s+(?=\S)/gu, '$1$2 ')
+  s.replace(/\s+(?=[?!.,:;…»)](?:\s|$))/gu, '').replace(/(\d)\s*([–—-])\s*(\d)/g, '$1$2$3').replace(/(^|\s)(\p{L}{1,2})\s+(?=\S)/gu, '$1$2 ').replace(/(^|\s)(\p{L}{1,2})\s+(?=\S)/gu, '$1$2 ')
 export const typo = (s: string) => s.split('\n').map(typo1).join('\n')
 
 // Рядки блоку редактора → групи слів з наскрізним номером (gold — номери слів у всьому блоці, як VLine.gold у відео).
@@ -134,6 +136,10 @@ export function blockLines(text: string): (Word[][] | null)[] {
     const groups: Word[][] = []
     let cur: Word[] = []
     ws.forEach((w, i) => {
+      // «?» окремим словом (пробіл перед ним) — приклеюємо до попереднього слова: інакше переноситься сам. Номер слова все одно рахуємо,
+      // щоб золоті слова (gold — номери з редактора) не з'їхали
+      const prev = cur.at(-1) ?? groups.at(-1)?.at(-1)
+      if (PUNCT_ONLY.test(w) && prev) { prev.text += w; ++n; return }
       cur.push({ text: w, n: ++n })
       if (!(/^\p{L}{1,2}$/u.test(w) && i < ws.length - 1)) { groups.push(cur); cur = [] }
     })

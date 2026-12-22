@@ -72,6 +72,17 @@ input.in:focus { border-color: var(--accent); }
 .qchips button { border: 1px solid var(--line); border-radius: 999px; padding: 5px 10px; font-size: 13px; background: var(--section); }
 .qchips button.on { border-color: var(--text); background: var(--bg2); font-weight: 600; }
 .qchips button:disabled { opacity: .5; }
+/* Підбірка (правки Іри 22.12): клітинки сітки 2×2 під слайдом — тапнути фото, яке замінити */
+.collbox { margin-top: 10px; }
+.cells { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 8px; }
+.cells.one { grid-template-columns: 1fr; width: 25%; }
+.cell { position: relative; aspect-ratio: 1; border-radius: 6px; overflow: hidden; background: var(--bg2); border: 2px solid transparent; padding: 0; }
+.cell img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.cell.empty { border: 1.5px dashed var(--line); display: grid; place-items: center; }
+.cell .plus { font-size: 22px; color: var(--hint); line-height: 1; }
+.cell.on { border-color: var(--text); box-shadow: 0 0 0 2px var(--section) inset; }
+.cell .n { position: absolute; left: 4px; top: 4px; min-width: 18px; height: 18px; border-radius: 9px; background: rgba(0,0,0,.55); color: #fff; font-size: 11px; display: grid; place-items: center; padding: 0 4px; }
+.cell:disabled { opacity: 1; }
 .yourc { border-left: 3px solid var(--accent); padding: 6px 10px; font-size: 14px; background: var(--bg2); border-radius: 0 10px 10px 0; margin: 6px 0 12px; }
 .facts summary { list-style: none; display: flex; justify-content: space-between; align-items: center; font-weight: 600; font-size: 15px; cursor: pointer; }
 .facts summary::-webkit-details-marker { display: none; }

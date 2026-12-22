@@ -4,6 +4,7 @@ import { fail } from '../server/http.js'
 import { publishDue } from '../server/publish.js'
 import { publishVideos } from '../server/video_publish.js'
 import { hashMissing } from '../server/phash.js'
+import { collFound } from '../server/coll_edit.js'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
@@ -15,6 +16,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 // Відповідь: { ...пости, videos: {...} }
 // Сет T2 (21.12): { action: 'photo_hash', limit? } — відбитки нових фото (media.phash / dup_of, SQL 031); кличуть WF-069 / WF-071 перед підбором
 //   і бекфіл. Нічого не публікує. Відповідь: { ok, hashed, dups, left, errors }
+// Правки Іри 22.12: { action: 'coll_found', plan_id, search_id, added: [media_id], note } — WF-072 віддає, що знайшов агент фото під пункт
+//   підбірки («Інша фотка» в клітинці, коли своїх / знайдених раніше вже нема). Ставить їх у ту клітинку новою версією. Нічого не публікує.
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method !== 'POST') return void res.status(405).json({ error: 'POST only' })
   const secret = process.env.N8N_WEBHOOK_SECRET ?? ''
@@ -23,7 +26,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const b = Buffer.from(secret)
   if (!secret || a.length !== b.length || !timingSafeEqual(a, b)) return void res.status(401).json({ error: 'unauthorized' })
 
-  const body = (req.body ?? {}) as { dry_run?: unknown; plan_id?: unknown; chat_id?: unknown; video_id?: unknown; as?: unknown; action?: unknown; limit?: unknown }
+  const body = (req.body ?? {}) as { dry_run?: unknown; plan_id?: unknown; chat_id?: unknown; video_id?: unknown; as?: unknown; action?: unknown; limit?: unknown; search_id?: unknown; added?: unknown; note?: unknown }
+  if (body.action === 'coll_found') {
+    const pid = String(body.plan_id ?? '')
+    if (!UUID.test(pid) || !UUID.test(String(body.search_id ?? ''))) return void res.status(400).json({ error: 'bad plan_id / search_id' })
+    const added = (Array.isArray(body.added) ? body.added : []).map(String).filter((x) => /^[A-Z]{3}-[0-9a-f]{3,40}$/i.test(x)).slice(0, 8)
+    try { return void res.json({ ok: true, ...(await collFound(pid, String(body.search_id), added, String(body.note ?? '').slice(0, 300))) }) } catch (e) { return void fail(res, e) }
+  }
   if (body.action === 'photo_hash') {
     try { return void res.json({ ok: true, ...(await hashMissing(Number(body.limit) || 120)) }) } catch (e) { return void fail(res, e) }
   }

@@ -625,11 +625,11 @@ const ok = !!(g.status && g.status !== 'failed' && g.text);
 const lintErr = g.lint_errors || [];
 const notes = [];
 if (A.found_names.length) notes.push('📷 Фото від агента (у бібліотеці не було): ' + A.found_names.join('; ') + '. Глянь, чи пасують; якщо ні — напиши коментарем «<назва> — не той готель»');
-if ((A.empty || []).length) notes.push('Без перевірених фото, слайд темний: ' + A.empty.join('; ') + ' — додай свої через «Фото готелю»');
+if ((A.empty || []).length) notes.push('Без перевірених фото, слайд темний: ' + A.empty.join('; ') + ' — в апці на цьому слайді: «Знайти фото» або «+ Свої фото»');
 if ((A.dropped || []).length) notes.push('Не ввійшли в підбірку, бо немає перевірених фото: ' + A.dropped.join('; ') + '. Підставляти фото іншого готелю не став. Якщо хочеш їх тут — надішли свої фото цих готелів і напиши Владу, він перезбере');
 if ((A.similar || []).length) notes.push('Схожа підбірка вже є: ' + A.similar.join('; '));
 if (A.theme_digits) notes.push('Пунктів тепер ' + A.collection.cover.num + ' — глянь обкладинку: у темі лишились цифри з твого запиту');
-if (A.thin.length) notes.push('Мало фото (у дужках скільки є): ' + A.thin.join(', ') + ' — можна додати свої через «Фото острова» / «Фото готелю»');
+if (A.thin.length) notes.push('Мало фото (у дужках скільки є): ' + A.thin.join(', ') + ' — в апці тапни фото в сітці: «Інша фотка» / «+ Свої фото» (правки Іри 22.12)');
 if (A.nodata.length) notes.push('Про ' + A.nodata.join(', ') + ' немає фактів у базі — допиши коментарем, що сказати');
 return [{ json: { _ok: ok, _error: ok ? '' : String(g.error || g.status || 'генератор не повернув текст').slice(0, 300), plan_id: plan.id, notes,
   rpc: ok ? { p_content_plan_id: plan.id, p_text: g.text, p_trigger: 'initial', p_expected_version_no: 0,

@@ -8,6 +8,7 @@ import { CREAM, FONT, GAP, GRAPH, wordCount } from './typo.js'
 import { LEGIBLE_MIN, legibility } from './legible.js'
 import { addWatermark, watermarkTag, type WmKind } from './watermark.js'
 import { collectionFrame, type CollectionText } from './collection.js'
+import { asCollection, collKey, layoutCollection, SEARCH_TTL_MS, type CollParams } from './coll_model.js'
 
 const BUCKET = 'post-media'
 
@@ -41,6 +42,13 @@ export function slideWm(params: Record<string, unknown>, id: string, isCover: bo
   if (!kind) return null
   const o = ((params.wm_slides as Record<string, boolean> | undefined) ?? {})[id]
   return (typeof o === 'boolean' ? o : wmDefaultOn(isCover)) ? kind : null
+}
+// Ключ знака слайда підбірки: новий (coll:…) або старий (media_ids[i]), якщо Іра ставила знак до 22.12
+function wmKeyOf(params: Record<string, unknown>, c: CollParams, i: number, mediaIds: string[] | null): string {
+  const key = collKey(c, i)
+  const wm = (params.wm_slides as Record<string, boolean> | undefined) ?? {}
+  const legacy = mediaIds?.[i]
+  return typeof wm[key] !== 'boolean' && legacy && typeof wm[legacy] === 'boolean' ? legacy : key
 }
 const CROP = { centre: sharp.gravity.centre, north: sharp.gravity.north, south: sharp.gravity.south } as const
 
@@ -194,6 +202,9 @@ export async function videoSlideLayers(poster: Buffer, platform: string, params:
   return { frame, veil, geo: { w, h, pad, iw, ih, crop: edit.crop as 'centre' | 'north' | 'south' }, preview }
 }
 
+// Правка Іри 22.12: «забрати значок, який він сам собі присвоїв» — «гортай →» на першому слайді більше не малюємо (ніде: апка, файли в чат,
+// відео-слайд на воркері — той бере swipe лише з цього прапорця). Повернути — true; хеш слайда без swipe1, тож файли перемалюються самі.
+const SWIPE_HINT = false
 // «гортай →» під блоком тексту на відстані GAP (одна відстань), по центру. Знизу нема місця (текст внизу кадру) → над блоком.
 // Малюємо ПЕРЕД вуаллю, тож смуга вуалі накриває і підказку
 async function withSwipe(layer: Buffer | null, w: number, h: number, pad: number, inset: number, color: 'light' | 'dark'): Promise<Buffer | null> {
@@ -318,7 +329,10 @@ type Rendered = { text: string; platform: string; files: RenderedFile[]; photo_t
 type SlideVideo = { file: string; key: string; platform: 'instagram' | 'telegram'; params: VideoSlideParams & { first: boolean } }
 type Slide = { id: string; i: number; src: string; path: string; wm: WmKind | null; swipe?: boolean; legible?: boolean; text: (PhotoText & { zone_hint?: string | null }) | null; spec: PhotoSpec | null; look: Preset | null; video?: SlideVideo; coll?: { srcs: string[]; t: CollectionText } }
 type VideoMeta = { status: string | null; error: string | null; dur: number | null; poster: string | null; file: string | null }
-type Prepared = { planId: string; videos: Map<string, VideoMeta>; ids: string[]; text: string; platform: string; versionNo: number; edits: Record<string, PhotoEdit>; wm: WmKind | null; wmStory: WmKind | null; first: string | undefined; slides: Slide[]; cover: (PhotoText & { zone_hint?: string | null }) | null; style: VisualStyle; presets: Record<StyleKey, Preset>; storyNote: StoryNote | null; clean: boolean }
+type Prepared = { planId: string; videos: Map<string, VideoMeta>; ids: string[]; text: string; platform: string; versionNo: number; edits: Record<string, PhotoEdit>; wm: WmKind | null; wmStory: WmKind | null; first: string | undefined; slides: Slide[]; cover: (PhotoText & { zone_hint?: string | null }) | null; style: VisualStyle; presets: Record<StyleKey, Preset>; storyNote: StoryNote | null; clean: boolean; coll?: CollMeta[] }
+// Слайд підбірки для апки: що в кожній клітинці (правки Іри 22.12)
+type CollMeta = { key: string; kind: 'cover' | 'item'; name: string; cells: string[]; paths: string[]; wm: boolean; searching: boolean; note: string | null }
+export type CollSlideView = Omit<CollMeta, 'paths' | 'cells'> & { cells: { media_id: string; url: string | null }[] }
 
 // Кеш експорту по слайду: ім'я файлу = хеш (фото + текст на ньому + правки + знак + платформа). Одна правка перемальовує лише свій слайд,
 // а не всі 10; правка тексту поста не чіпає фото (текст на фото не залежить від тексту поста)
@@ -337,13 +351,7 @@ const dropMark = (path: string) => path.replace(/\.jpg$/, '.drop')
 // render_params.collection пише n8n «Collection Build»: обкладинка (фото, цифра, тема, підрядок) + слайд на пункт (назва, до 4 фото).
 // post_versions.media_ids = [фото обкладинки, перше фото кожного пункту] — для публікації й лічильників; повний склад сіток — тут.
 // Агент «текст на фото» (role=story) і правки чипами для підбірки не працюють: на слайдах лише цифра/тема й назви.
-type CollParams = { v: 1; cover: { media_id: string | null; num: number; title: string; sub?: string | null }; slides: { name: string; place?: boolean; media_ids: string[] }[] }
 type VersionRow = { id: string; text: string | null; media_ids: string[] | null; render_params: Record<string, unknown> | null }
-function asCollection(x: unknown): CollParams | null {
-  const c = x as CollParams | null
-  if (!c || typeof c !== 'object' || !c.cover || !Array.isArray(c.slides) || !c.slides.length) return null
-  return c
-}
 async function prepareCollection(planId: string, platform: string, versionNo: number, v: VersionRow, c: CollParams, presets: Record<StyleKey, Preset>): Promise<Prepared> {
   const slidesIn = c.slides.slice(0, 9) // Instagram: до 10 слайдів разом з обкладинкою
   const all = [...new Set([c.cover.media_id, ...slidesIn.flatMap((s) => s.media_ids ?? [])].filter((x): x is string => Boolean(x)))]
@@ -352,39 +360,36 @@ async function prepareCollection(planId: string, platform: string, versionNo: nu
   if (m.error) throw m.error
   const rows = (m.data ?? []) as { media_id: string; storage_path: string | null; dup_of?: string | null }[]
   const pathOf = new Map(rows.filter((x) => x.storage_path).map((x) => [x.media_id, x.storage_path as string]))
-  // Сет T2: той самий кадр (media_id або dup_of — однакові фото під різними MED) у підбірці лише раз: обкладинка, далі пункти по черзі
-  const keyOf = new Map(rows.map((x) => [x.media_id, x.dup_of || x.media_id]))
-  const taken = new Set<string>()
-  const once = (id: string | null | undefined): string | null => {
-    if (!id || !pathOf.has(id)) return null
-    const k = keyOf.get(id) ?? id
-    if (taken.has(k)) return null
-    taken.add(k)
-    return id
-  }
+  // Сет T2: той самий кадр у підбірці лише раз; обкладинки нема → фото з найбагатшого пункту (coll_model.layoutCollection — та сама розкладка, що бачать правки Іри)
+  const { coverId, items } = layoutCollection(c, rows)
   const params = v.render_params ?? {}
   const tag = await watermarkTag()
   const wm: WmKind | null = !tag ? null : postWm(params.wm)
-  let coverId = once(c.cover.media_id)
-  const items = slidesIn.map((s) => (s.media_ids ?? []).map(once).filter((x): x is string => Boolean(x)).slice(0, 4))
-  // обкладинки нема → беремо фото з пункту, де їх найбільше (і прибираємо звідти), а не повторюємо перше фото першого пункту
-  if (!coverId) {
-    const rich = items.reduce((b, l, k) => (l.length > (items[b]?.length ?? 0) ? k : b), 0)
-    if ((items[rich]?.length ?? 0) >= 2) coverId = items[rich].pop() ?? null
-  }
   const coverSrc = coverId ? pathOf.get(coverId) : undefined
   const spec: { id: string; srcs: string[]; t: CollectionText }[] = [
     { id: coverId ?? 'coll-cover', srcs: coverSrc ? [coverSrc] : [], t: { kind: 'cover', num: Number(c.cover.num) || slidesIn.length, title: String(c.cover.title || ''), sub: c.cover.sub ?? null } },
     ...slidesIn.map((s, k) => ({ id: items[k][0] ?? `coll-${k + 1}`, srcs: items[k].map((id) => pathOf.get(id) as string), t: { kind: 'item' as const, name: String(s.name || '') } })),
   ]
   const slides: Slide[] = spec.map((s, i) => {
-    // ключ знака — як апка бачить слайд: media_ids[i] (обкладинка, далі перше фото кожного пункту)
-    const sw = slideWm(params, String(v.media_ids?.[i] ?? s.id), i === 0, wm)
+    // ключ знака — слайд (coll:cover / coll:<назва пункту>), а не фото: фото в сітці Іра тепер міняє (22.12).
+    // Старі пости тримали знак за media_ids[i] — читаємо, якщо нового ключа ще нема
+    const sw = slideWm(params, wmKeyOf(params, c, i, v.media_ids), i === 0, wm)
     const h = createHash('sha1').update(JSON.stringify([REV, 'coll2', platform, tag, sw, s.srcs, s.t])).digest('hex').slice(0, 16)
     return { id: s.id, i, src: s.srcs[0] ?? '', path: exportPath(planId, h), text: null, spec: null, look: null, wm: sw, coll: { srcs: s.srcs, t: s.t } }
   })
   const cover = c.cover.title ? { title: [String(c.cover.num || ''), c.cover.title].filter(Boolean).join(' ') } : null
-  return { planId, videos: new Map(), ids: slides.map((s) => s.id), text: String(v.text ?? ''), platform, versionNo, edits: {}, wm, wmStory: null, first: slides[0]?.id, slides, cover, style: 'classic', presets, storyNote: null, clean: false }
+  const now = Date.now()
+  const coll: CollMeta[] = spec.map((s, i) => {
+    const it = i ? slidesIn[i - 1] : null
+    const live = Boolean(it?.search && now - Date.parse(it.search.at) < SEARCH_TTL_MS)
+    const stale = Boolean(it?.search && !live)
+    return {
+      key: collKey(c, i), kind: i ? 'item' : 'cover', name: i ? String(it?.name ?? '') : String(c.cover.title ?? ''),
+      cells: i ? items[i - 1] : coverId ? [coverId] : [], paths: s.srcs, wm: Boolean(slides[i].wm), searching: live,
+      note: stale ? 'Агент не відповів — спробуй ще раз' : it?.note ?? null,
+    }
+  })
+  return { planId, videos: new Map(), ids: slides.map((s) => s.id), text: String(v.text ?? ''), platform, versionNo, edits: {}, wm, wmStory: null, first: slides[0]?.id, slides, cover, style: 'classic', presets, storyNote: null, clean: false, coll }
 }
 
 // Усе потрібне для рендеру БЕЗ малювання: версія, фото, тексти на фото (кеш за media_id; Іра-текст агент не перебиває)
@@ -601,7 +606,7 @@ async function prepare(planId: string): Promise<Prepared> {
     const t = textFor(id)
     const spec = specs[id] ?? null
     const sl = spec ? null : look
-    const swipe = order.length > 1 && id === first
+    const swipe = SWIPE_HINT && order.length > 1 && id === first
     // Читабельність (Сет T1): лише текст агента на фото незатвердженого поста; написи Іри (спека) і відео не чіпаємо
     const legible = !frozen && Boolean(sl && t?.title) && !videos.has(id)
     const sw = slideWm(params, id, i === 0, wm) // обкладинка = перший слайд (як бачить апка: media_ids[0])
@@ -776,7 +781,7 @@ export type PreviewSlide =
 
 // Готовий вигляд поточної версії для апки: Іра одразу бачить фото так, як воно піде (рамка + обробка + текст).
 // Перемальовуються лише слайди, чий хеш змінився
-export async function previewUrls(planId: string): Promise<{ version_no: number; urls: (string | null)[]; slides: PreviewSlide[]; story: StoryNote | null }> {
+export async function previewUrls(planId: string): Promise<{ version_no: number; urls: (string | null)[]; slides: PreviewSlide[]; story: StoryNote | null; coll?: CollSlideView[] }> {
   const pr = await prepare(planId)
   const order = pr.ids
   const photos = pr.slides.filter((s) => !s.video)
@@ -823,7 +828,15 @@ export async function previewUrls(planId: string): Promise<{ version_no: number;
     return { kind: 'video', media_id: id, state: 'rendering', poster_url: rawPoster, url: null, dur: m.dur, error: null }
   })
   const story: StoryNote | null = dropped.length ? { ...(pr.storyNote ?? { stale: false, updated: false, lint: [], can_revert: false, reverted: false }), dropped } : pr.storyNote
-  return { version_no: pr.versionNo, urls: slides.map((x) => (x.kind === 'photo' ? x.url : x.state === 'ready' ? x.poster_url : null)), slides, story }
+  const urls = slides.map((x) => (x.kind === 'photo' ? x.url : x.state === 'ready' ? x.poster_url : null))
+  if (!pr.coll) return { version_no: pr.versionNo, urls, slides, story }
+  // Підбірка: що стоїть у кожній клітинці сітки (мініатюри під слайдом — тапнути клітинку, «Інша фотка» / «+ Свої фото» в неї)
+  const cp = [...new Set(pr.coll.flatMap((x) => x.paths))]
+  const cs = cp.length ? await db().storage.from(BUCKET).createSignedUrls(cp, 60 * 60) : { data: [], error: null }
+  if (cs.error) throw cs.error
+  const curl = new Map((cs.data ?? []).map((x) => [x.path, x.signedUrl]))
+  const coll: CollSlideView[] = pr.coll.map(({ paths, cells, ...x }) => ({ ...x, cells: cells.map((id, k) => ({ media_id: id, url: curl.get(paths[k]) ?? null })) }))
+  return { version_no: pr.versionNo, urls, slides, story, coll }
 }
 
 // Правка тексту поста збережена (api/review.ts edit_text): оновлюємо текст агента на фото тут і тепер, а не на кожному рендері.
@@ -990,7 +1003,7 @@ async function slideCtx(planId: string, mediaId: string) {
   const saved = ((params.photo_edits as Record<string, PhotoEdit> | undefined) ?? {})[mediaId] ?? {}
   // Відео: кроп лише за гравітацією (центр, якщо Іра не обрала) і без «тону» — як у воркері, щоб прев'ю = готовий кліп
   const edit: PhotoEdit = video ? { ...saved, crop: saved.crop ?? 'centre', look: 'none' } : saved
-  const swipe = ((v.data?.media_ids as string[] | null) ?? []).slice(0, 10).length > 1 && (v.data?.media_ids as string[])[0] === mediaId
+  const swipe = SWIPE_HINT && ((v.data?.media_ids as string[] | null) ?? []).slice(0, 10).length > 1 && (v.data?.media_ids as string[])[0] === mediaId
   return { swipe, platform: String(p.data.platform), path, video, edit, wm: tag ? slideWm(params, mediaId, (v.data?.media_ids as string[])[0] === mediaId, postWm(params.wm)) : null, spec: ((params.photo_spec as Record<string, PhotoSpec> | undefined) ?? {})[mediaId] ?? null }
 }
 

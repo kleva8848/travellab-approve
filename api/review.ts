@@ -8,13 +8,14 @@ import { getSettings } from '../server/http.js'
 import { DATE_RE, kyivNow, scheduleIfNeeded, TIME_RE } from '../server/schedule.js'
 import { failSchema } from '../server/schema.js'
 import { photoTitles } from '../server/video.js'
+import { editCollection, type CollOp } from '../server/coll_edit.js'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const MAX_COMMENT = 2000
 const MAX_TEXT = 5000
 
 type Body = {
-  action?: 'approve' | 'comment' | 'restore' | 'unapprove' | 'swap_photo' | 'upload_url' | 'add_photo' | 'send_to_chat' | 'edit_text' | 'publish' | 'unpublish' | 'preview' | 'reschedule' | 'skip' | 'unskip' | 'unmiss' | 'golden' | 'photo_edit' | 'send_story' | 'answer_data' | 'inquiry' | 'watermark' | 'photo_preview' | 'photo_spec' | 'photo_ideas' | 'style_pref' | 'add_video' | 'remove_slide' | 'video_retry' | 'story_revert'
+  action?: 'approve' | 'comment' | 'restore' | 'unapprove' | 'swap_photo' | 'upload_url' | 'add_photo' | 'send_to_chat' | 'edit_text' | 'publish' | 'unpublish' | 'preview' | 'reschedule' | 'skip' | 'unskip' | 'unmiss' | 'golden' | 'photo_edit' | 'send_story' | 'answer_data' | 'inquiry' | 'watermark' | 'photo_preview' | 'photo_spec' | 'photo_ideas' | 'style_pref' | 'add_video' | 'remove_slide' | 'video_retry' | 'story_revert' | 'coll_edit'
   id?: string
   expected_version_no?: number
   text?: string
@@ -42,6 +43,8 @@ type Body = {
   bg?: boolean
   style?: string
   preset?: unknown
+  op?: string
+  cell?: number | null
 }
 
 const MAX_ANSWER = 1000
@@ -74,6 +77,35 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const conflict = () => res.status(409).json({ error: 'conflict' })
 
   try {
+    // Підбірка (правки Іри 22.12): фото міняються в клітинках сітки — coll_edit. Старі дії зі слайдами працюють з media_ids,
+    // а в підбірці слайди — це render_params.collection (media_ids не збігаються зі слайдами) → для підбірки їх не виконуємо
+    if (b.action === 'coll_edit') {
+      const slide = Number(b.slide_idx)
+      const cell = b.cell === null || b.cell === undefined ? null : Number(b.cell)
+      if (!Number.isInteger(slide) || slide < 0 || slide > 9) return void res.status(400).json({ error: 'bad slide_idx' })
+      if (cell !== null && (!Number.isInteger(cell) || cell < 0 || cell > 3)) return void res.status(400).json({ error: 'bad cell' })
+      let op: CollOp
+      if (b.op === 'swap') op = { op: 'swap', slide, cell }
+      else if (b.op === 'remove_cell' && cell !== null) op = { op: 'remove_cell', slide, cell }
+      else if (b.op === 'remove_item') op = { op: 'remove_item', slide }
+      else if (b.op === 'wm' && typeof b.on === 'boolean') op = { op: 'wm', slide, on: b.on }
+      else if (b.op === 'own') {
+        const items = (Array.isArray(b.items) ? b.items : []).slice(0, 4)
+        if (!items.length || items.some((i) => !isUploadPath(String(b.id), String(i.path ?? '')))) return void res.status(400).json({ error: 'bad path' })
+        if (!(await Promise.all(items.map((i) => uploadExists(String(i.path))))).every(Boolean)) return void res.status(400).json({ error: 'файл не завантажився' })
+        const dim = (x: unknown) => (Number.isInteger(x) && (x as number) > 0 && (x as number) < 20000 ? (x as number) : null)
+        op = { op: 'own', slide, cell, items: items.map((i) => ({ path: String(i.path), width: dim(i.width), height: dim(i.height) })) }
+      } else return void res.status(400).json({ error: 'bad op' })
+      const r = await editCollection(b.id, expected, op)
+      if (!r.ok) return r.conflict ? void conflict() : void res.status(400).json({ error: r.error ?? 'не вийшло' })
+      return void res.json(r)
+    }
+    if (b.action === 'swap_photo' || b.action === 'remove_slide' || b.action === 'add_photo' || b.action === 'add_video' || b.action === 'photo_edit' || b.action === 'photo_spec' || (b.action === 'watermark' && typeof b.media_id === 'string')) {
+      const cp = await db().from('content_plan').select('pillar').eq('id', b.id).maybeSingle()
+      if (cp.error) throw cp.error
+      if (cp.data?.pillar === 'collection') return void res.status(400).json({ error: 'У підбірці фото міняються прямо на слайді — онови апку' })
+    }
+
     if (b.action === 'approve') {
       const r = await db()
         .from('content_plan')

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ApiError, getPost, hotelAction, reviewAction, type PhotoEdit, type PostDetail, type PostWm, type PreviewSlide, type StoryNote, type Version } from '../lib/api'
+import { ApiError, getPost, hotelAction, reviewAction, type CollSlideView, type PhotoEdit, type PostDetail, type PostWm, type PreviewSlide, type StoryNote, type Version } from '../lib/api'
 import { probeClip, putClip } from '../lib/clip'
 import { prepareAll, uploadSequential, type PreparedPhoto } from '../lib/image'
 import type { PhotoSpec, StyleKey } from '../lib/photoSpec'
@@ -22,7 +22,7 @@ export const PLATFORM: Record<string, { name: string; cls: string }> = {
 export const PILLAR: Record<string, string> = {
   tour_offer: 'тур-пропозиція', tour_offer_fallback: 'тур', tour_offer_seasonal: 'сезонний тур', tour_expert: 'експертна думка',
   hotel_place: 'про готель', insider: 'інсайдер', atmosphere: 'атмосфера', personal: 'особисте', personal_take: 'думка',
-  behind_scenes: 'закулісся', video: 'відео', template: 'шаблон', unusual_hotels: 'незвичайні готелі', personal_experience: 'історія Іри',
+  behind_scenes: 'закулісся', video: 'відео', collection: 'підбірка', template: 'шаблон', unusual_hotels: 'незвичайні готелі', personal_experience: 'історія Іри',
 }
 
 const FORM: Record<string, string> = { one_fact: 'один факт', list: 'перелік', story: 'історія', question: 'питання', comparison: 'порівняння' }
@@ -65,13 +65,16 @@ export function PostScreen({ id, index, total, doneIds, order, onBack, onNext, o
   const [slide, setSlide] = useState(0)
   const fileRef = useRef<HTMLInputElement>(null)
   const videoRef = useRef<HTMLInputElement>(null)
+  const collFileRef = useRef<HTMLInputElement>(null)
+  // Підбірка: вибрана клітинка сітки на поточному слайді (тапнула фото → «Інша фотка» / «+ Свої фото» — саме в неї)
+  const [cellSel, setCellSel] = useState<number | null>(null)
   const [own, setOwn] = useState<PreparedPhoto[]>([])
   const [progress, setProgress] = useState('')
   const [ownMode, setOwnMode] = useState<'replace' | 'add'>('add')
   const [uploading, setUploading] = useState(false)
   const [draft, setDraft] = useState<string | null>(null)
   // Готовий вигляд фото поточної версії (рамка + обробка + текст) — рендерить сервер
-  const [ready, setReady] = useState<{ version: string; key: string; urls: (string | null)[]; slides: PreviewSlide[]; story?: StoryNote | null } | null>(null)
+  const [ready, setReady] = useState<{ version: string; key: string; urls: (string | null)[]; slides: PreviewSlide[]; story?: StoryNote | null; coll?: CollSlideView[] } | null>(null)
   // Опитування готовності відео (кожні 5 с, максимум ~4 хв): далі «онови пізніше»
   const [pollGaveUp, setPollGaveUp] = useState(false)
   const [rendering, setRendering] = useState(false)
@@ -130,12 +133,13 @@ export function PostScreen({ id, index, total, doneIds, order, onBack, onNext, o
   const curId = cur?.id
   const curPhotos = (cur?.media_ids ?? []).length
   const curKey = (cur?.media_ids ?? []).join(',')
+  const isColl = post?.plan.pillar === 'collection'
   useEffect(() => {
-    if (!post || !curId || !curPhotos) return
+    if (!post || !curId || (!curPhotos && !isColl)) return
     let alive = true
     setRendering(true)
     reviewAction(post.plan.id, post.plan.version_no, 'preview')
-      .then((r) => { if (alive) { setReady({ version: curId, key: curKey, urls: r.urls ?? [], slides: r.slides ?? [], story: r.story ?? null }); setPollGaveUp(false) } })
+      .then((r) => { if (alive) { setReady({ version: curId, key: curKey, urls: r.urls ?? [], slides: r.slides ?? [], story: r.story ?? null, coll: r.coll }); setPollGaveUp(false) } })
       .catch(() => { if (alive) setReady(null) }) // не вийшло — лишається сире фото, «Надіслати в чат» все одно оброблить
       .finally(() => { if (alive) setRendering(false) })
     return () => { alive = false }
@@ -163,6 +167,30 @@ export function PostScreen({ id, index, total, doneIds, order, onBack, onNext, o
     return () => clearInterval(t)
   }, [videoWaiting, planId, planVer, curId])
 
+  // Підбірка: агент шукає фото під пункт (у фоні, ~1 хв) — тихо перечитуємо прев'ю; знайшов → нова версія → перечитуємо пост
+  const collSearching = Boolean(ready && ready.version === curId && ready.coll?.some((x) => x.searching))
+  useEffect(() => {
+    if (!collSearching || !planId || planVer === undefined) return
+    let tries = 0
+    let busyNow = false
+    const t = setInterval(() => {
+      if (busyNow) return
+      if (++tries > 60) { clearInterval(t); return }
+      busyNow = true
+      reviewAction(planId, planVer, 'preview')
+        .then(async (r) => {
+          if (r.coll?.some((x) => x.searching)) return
+          setReady((old) => (old ? { ...old, coll: r.coll ?? old.coll } : old))
+          await load()
+          onChanged()
+        })
+        .catch(() => null)
+        .finally(() => { busyNow = false })
+    }, POLL_MS)
+    return () => clearInterval(t)
+  }, [collSearching, planId, planVer, load, onChanged])
+  useEffect(() => { setCellSel(null) }, [slide])
+
   if (error && !post) return <Center><p style={{ color: 'var(--hint)' }}>Не вдалося завантажити пост. {error}</p><button className="btn sec mt-4" onClick={() => void load()}>Спробувати ще</button></Center>
   if (!post) return <Center><Spinner /></Center>
 
@@ -170,7 +198,7 @@ export function PostScreen({ id, index, total, doneIds, order, onBack, onNext, o
   const status = post.plan.review_status
   const questions = status === 'published' || status === 'approved' ? [] : post.questions ?? []
 
-  const act = async (action: 'approve' | 'unapprove' | 'comment' | 'restore' | 'swap_photo' | 'upload_url' | 'add_photo' | 'send_to_chat' | 'edit_text' | 'publish' | 'unpublish' | 'reschedule' | 'skip' | 'unskip' | 'golden' | 'photo_edit' | 'send_story' | 'answer_data' | 'watermark' | 'photo_spec' | 'add_video' | 'remove_slide' | 'video_retry' | 'story_revert', extra = {}) => {
+  const act = async (action: 'approve' | 'unapprove' | 'comment' | 'restore' | 'swap_photo' | 'upload_url' | 'add_photo' | 'send_to_chat' | 'edit_text' | 'publish' | 'unpublish' | 'reschedule' | 'skip' | 'unskip' | 'golden' | 'photo_edit' | 'send_story' | 'answer_data' | 'watermark' | 'photo_spec' | 'add_video' | 'remove_slide' | 'video_retry' | 'story_revert' | 'coll_edit', extra = {}) => {
     setBusy(true)
     try {
       const r = await reviewAction(post.plan.id, post.plan.version_no, action, extra)
@@ -292,12 +320,83 @@ export function PostScreen({ id, index, total, doneIds, order, onBack, onNext, o
     onChanged()
   }
 
+  // ───── Підбірка (правки Іри 22.12): фото в клітинках сітки 2×2 міняються тут, на слайді ─────
+  // поки малюється нова версія — лишаємо попередні слайди цього ж поста (без мигання), кнопки на цей час неактивні
+  const collView = isColl && ready && post.versions.some((v) => v.id === ready.version) ? ready.coll : undefined
+  const collFresh = Boolean(ready && ready.version === cur.id)
+  const cs = collView?.[slide]
+  const refreshColl = async () => {
+    const p = await reviewAction(post.plan.id, post.plan.version_no, 'preview').catch(() => null)
+    if (p) setReady((old) => (old && old.version === cur.id ? { ...old, coll: p.coll ?? old.coll } : old))
+  }
+  const collAct = async (op: 'swap' | 'own' | 'remove_cell' | 'remove_item' | 'wm', extra: { cell?: number | null; on?: boolean; items?: { path: string; width: number; height: number }[]; slide_idx?: number } = {}) => {
+    const r = await act('coll_edit', { op, slide_idx: slide, ...extra })
+    if (!r) return null
+    haptic('success')
+    if (r.message) setToast(r.message)
+    // пошук агентом / нічого не знайшлось — версія та сама, оновлюємо лише стан слайдів
+    if (r.done === 'searching' || r.done === 'none') await refreshColl()
+    else { setCellSel(null); await load(); onChanged() }
+    return r
+  }
+  // куди піде нове фото: вибрана клітинка → перша порожня; повна сітка без вибору — спершу тапнути фото
+  const collTarget = (): number | null | false => {
+    if (!cs) return false
+    if (cs.kind === 'cover') return 0
+    if (cellSel !== null) return cellSel
+    if (cs.cells.length < 4) return cs.cells.length
+    setToast('Тапни фото в сітці, яке замінити')
+    return false
+  }
+  const collSwap = async () => {
+    const cell = collTarget()
+    if (cell === false) return
+    await collAct('swap', { cell })
+  }
+  const collPick = () => {
+    if (collTarget() === false) return
+    collFileRef.current?.click()
+  }
+  const collOwn = async (list: FileList | null) => {
+    const cell = collTarget()
+    const files = Array.from(list ?? [])
+    if (!files.length || cell === false || !cs) return
+    const room = cs.kind === 'cover' ? 1 : 4
+    setUploading(true)
+    try {
+      setProgress('Готую фото…')
+      const prep = await prepareAll(files.slice(0, room))
+      if (!prep.ok.length) throw new Error(prep.lastError || 'Не вдалося відкрити фото')
+      const { items } = await uploadSequential(prep.ok, async () => {
+        const u = await reviewAction(post.plan.id, post.plan.version_no, 'upload_url')
+        return { path: u.path ?? '', signed_url: u.signed_url }
+      }, isDemo, (d, t) => setProgress(t > 1 ? `Завантажую ${Math.min(d + 1, t)} з ${t}…` : 'Завантажую…'))
+      prep.ok.forEach((x) => URL.revokeObjectURL(x.preview))
+      if (!items.length) throw new Error('Фото не завантажились — перевір інтернет і спробуй ще раз')
+      setProgress('Ставлю в сітку…')
+      await collAct('own', { cell, items })
+      if (files.length > room) setToast(cs.kind === 'cover' ? 'На обкладинку — одне фото, взяла перше' : 'У сітці 4 місця — взяла перші 4')
+    } catch (e) {
+      haptic('error')
+      setToast(e instanceof Error ? e.message : 'Фото не завантажилось')
+    } finally {
+      setProgress('')
+      setUploading(false)
+    }
+  }
+  const collRemoveItem = async (i: number) => {
+    const it = collView?.[i]
+    if (!it || it.kind === 'cover') return setToast('Обкладинку не прибрати — можна замінити фото')
+    if (!(await confirmAction(`Прибрати «${it.name}» з підбірки?`))) return
+    if (await collAct('remove_item', { slide_idx: i })) setSlide((x) => Math.max(0, Math.min(x, (collView?.length ?? 1) - 2)))
+  }
+
   const retryVideo = async (mid: string) => {
     const r = await act('video_retry', { media_id: mid })
     if (!r) return
     setToast(r.retried ? 'Пробую ще раз…' : 'Це відео вже в роботі')
     const p = await reviewAction(post.plan.id, post.plan.version_no, 'preview').catch(() => null)
-    if (p) setReady({ version: cur.id, key: (cur.media_ids ?? []).join(','), urls: p.urls ?? [], slides: p.slides ?? [], story: p.story ?? null })
+    if (p) setReady({ version: cur.id, key: (cur.media_ids ?? []).join(','), urls: p.urls ?? [], slides: p.slides ?? [], story: p.story ?? null, coll: p.coll })
     setPollGaveUp(false)
   }
 
@@ -615,11 +714,19 @@ export function PostScreen({ id, index, total, doneIds, order, onBack, onNext, o
               </div>
             )}
 
-            {(shown.media_ids ?? []).length > 0 ? (
+            {isColl && !collView ? (
+              <div className="mb-3 text-[13px]" style={{ color: 'var(--hint)' }}>{rendering ? 'Готую слайди підбірки…' : 'Слайди підбірки не завантажились — онови сторінку'}</div>
+            ) : (isColl || (shown.media_ids ?? []).length > 0) ? (
               <div className="mb-3">
+                {isColl && collView ? (
+                  // Підбірка: слайди = обкладинка + пункти (render_params.collection), а не media_ids; ✕ — прибрати пункт
+                  <Carousel key={cur.id} ids={collView.map((x) => x.key)} media={post.media} onSlide={setSlide} start={slide} ready={ready?.urls} slides={ready?.slides}
+                    onRemove={view === 'new' && !published && !busy && !uploading && collFresh ? (i) => void collRemoveItem(i) : undefined} />
+                ) : (
                 <Carousel key={shown.id} ids={shown.media_ids} media={post.media} onSlide={setSlide} start={view === 'new' ? slide : 0} ready={ready && (ready.version === shown.id || ready.key === (shown.media_ids ?? []).join(',')) ? ready.urls : undefined}
                   slides={ready && (ready.version === shown.id || ready.key === (shown.media_ids ?? []).join(',')) ? ready.slides : undefined}
                   onRemove={view === 'new' && !published && !busy && !uploading ? (i) => void removeSlide(i) : undefined} onRetry={(mid) => void retryVideo(mid)} />
+                )}
  {storyNote && (
                   <div className="mt-1.5 text-[13px] leading-snug" style={{ color: storyNote.stale ? 'var(--warn)' : 'var(--hint)' }}>
                     {storyNote.stale && <div>Текст на фото може не відповідати новому тексту поста — агент не відповів. Збережи текст ще раз, щоб спробувати знову, або поправ напис на фото сама.</div>}
@@ -637,7 +744,52 @@ export function PostScreen({ id, index, total, doneIds, order, onBack, onNext, o
                 {rendering && shown.id === cur.id && !(ready && ready.version === cur.id) && (
                   <div className="mt-1.5 text-[13px]" style={{ color: 'var(--hint)' }}>Готую фото: рамка, обробка, текст…</div>
                 )}
-                {view === 'new' && !published && curMid && curVideoReady && (
+                {isColl && view === 'new' && !published && cs && (() => {
+                  const n = cs.cells.length
+                  const sel = cellSel !== null ? cs.cells[cellSel] : undefined
+                  const swapLabel = n === 0 ? 'Знайти фото' : sel ? `Інша фотка (${(cellSel ?? 0) + 1})` : cs.kind === 'item' && n < 4 ? 'Знайти ще фото' : 'Інша фотка'
+                  return (
+                    <div className="collbox">
+                      <div className="text-[13px] leading-snug" style={{ color: 'var(--hint)' }}>
+                        {cs.kind === 'cover' ? 'Обкладинка — одне фото на весь слайд' : n ? `«${cs.name}» — тапни фото, яке хочеш замінити` : `«${cs.name}» — фото ще немає. Знайду або постав свої`}
+                      </div>
+                      <div className={`cells${cs.kind === 'cover' ? ' one' : ''}`}>
+                        {Array.from({ length: cs.kind === 'cover' ? 1 : 4 }, (_, k) => {
+                          const c = cs.cells[k]
+                          const on = cellSel === k
+                          return (
+                            <button key={k} className={`cell${c ? '' : ' empty'}${on ? ' on' : ''}`} disabled={busy || uploading || cs.kind === 'cover' || !collFresh} aria-label={c ? `Фото ${k + 1}` : 'Порожнє місце'}
+                              onClick={() => { haptic('select'); setCellSel(on ? null : k) }}>
+                              {c?.url ? <img src={c.url} alt="" loading="lazy" /> : c ? null : <span className="plus">+</span>}
+                              {c && cs.kind === 'item' && <span className="n">{k + 1}</span>}
+                            </button>
+                          )
+                        })}
+                      </div>
+                      {cs.searching && <div className="mt-1.5 flex items-center gap-1.5 text-[13px]" style={{ color: 'var(--hint)' }}><i className="mini-spin" />Шукаю нові фото для «{cs.name}» — зазвичай до хвилини</div>}
+                      {!cs.searching && cs.note && <div className="mt-1.5 text-[13px] leading-snug" style={{ color: 'var(--warn)' }}>{cs.note}. Можна поставити своє — «+ Свої фото».</div>}
+                      <div className="mt-2.5 flex gap-2">
+                        <button className="btn sec" style={{ height: 40, fontSize: 14 }} disabled={busy || uploading || cs.searching || !collFresh} onClick={() => void collSwap()}>{swapLabel}</button>
+                        <button className="btn sec" style={{ height: 40, fontSize: 14 }} disabled={busy || uploading || !!progress || !collFresh} onClick={collPick}>{progress || (sel ? `+ Своє (${(cellSel ?? 0) + 1})` : '+ Свої фото')}</button>
+                      </div>
+                      {cs.kind === 'item' && sel && (
+                        <div className="qchips"><button disabled={busy || !collFresh} onClick={() => void collAct('remove_cell', { cell: cellSel })}>Прибрати фото {(cellSel ?? 0) + 1} з сітки</button></div>
+                      )}
+                      <div className="qchips">
+                        <span className="self-center text-[13px]" style={{ color: 'var(--hint)' }}>Знак:</span>
+                        {(['wm1', 'wm3', 'off'] as const).map((k) => (
+                          <button key={k} className={curWm === k ? 'on' : ''} disabled={busy} onClick={() => void setWm(k)}>{WM_NAME[k]}</button>
+                        ))}
+                        {curWm !== 'off' && (
+                          <button className={cs.wm ? 'on' : ''} disabled={busy} onClick={() => void collAct('wm', { on: !cs.wm })}>
+                            {cs.wm ? `Знак на слайді ${slide + 1} ✓` : `Знак на слайді ${slide + 1} — нема`}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )
+                })()}
+                {!isColl && view === 'new' && !published && curMid && curVideoReady && (
                   <>
                     <div className="qchips">
                       {curEdit.text === 'off'
@@ -677,7 +829,7 @@ export function PostScreen({ id, index, total, doneIds, order, onBack, onNext, o
                     )}
                   </>
                 )}
-                {view === 'new' && !published && (
+                {!isColl && view === 'new' && !published && (
                   <div className="mt-2.5 flex gap-2">
                     {!approved && (
                       <button className="btn sec" style={{ height: 40, fontSize: 14 }} disabled={busy || uploading} onClick={() => void swapPhoto()}>
@@ -712,6 +864,7 @@ export function PostScreen({ id, index, total, doneIds, order, onBack, onNext, o
             ) : null}
 
             <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={(e) => { void pickOwn(e.target.files); e.target.value = '' }} />
+            <input ref={collFileRef} type="file" accept="image/*" multiple={cs?.kind !== 'cover'} hidden onChange={(e) => { void collOwn(e.target.files); e.target.value = '' }} />
             <input ref={videoRef} type="file" accept="video/*" hidden onChange={(e) => { void pickVideo(e.target.files); e.target.value = '' }} />
             {own.length > 0 && (
               <div className="card mb-3">
