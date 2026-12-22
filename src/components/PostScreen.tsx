@@ -314,7 +314,9 @@ export function PostScreen({ id, index, total, doneIds, order, onBack, onNext, o
     else if (r.failed) setToast(r.ok.length ? `${r.failed} фото не відкрилось — решту взяла` : r.lastError || 'Не вдалося відкрити фото')
     if (!r.ok.length) return
     setOwn((old) => [...old, ...r.ok].slice(0, left))
-    setOwnMode((shown.media_ids ?? []).length && r.ok.length === 1 ? 'replace' : 'add')
+    // Завжди «Додати» за замовчуванням (правка Іри 22.12): раніше одне фото за замовчуванням ЗАМІНЮВАЛО слайд, на якому вона стоїть
+    // (часто обкладинку) — «додавала фото з їжею, а змінилась обкладинка». Замінити — лише якщо сама обрала «Замінити»
+    setOwnMode('add')
   }
 
   const cancelOwn = () => {
@@ -481,8 +483,21 @@ export function PostScreen({ id, index, total, doneIds, order, onBack, onNext, o
     await load()
   }
 
-  // Водяний знак — один на весь пост (усі фото каруселі), без агента
+  // Водяний знак: вид — один на весь пост; на якому фото він є — Іра вирішує сама (правка 22.12). Дефолт: обкладинка без знака, решта зі знаком
   const curWm: PostWm = cur.render_params?.wm ?? 'wm1'
+  const slideWmOn = (mid: string | undefined, i: number) => {
+    const o = mid ? cur.render_params?.wm_slides?.[mid] : undefined
+    return typeof o === 'boolean' ? o : i !== 0
+  }
+  const curSlideWm = slideWmOn(curMid, slide)
+  const toggleSlideWm = async () => {
+    if (!curMid) return
+    const on = !curSlideWm
+    if (!(await act('watermark', { media_id: curMid, on }))) return
+    haptic('success')
+    setToast(on ? `Знак на фото ${slide + 1} поставила` : `Знак з фото ${slide + 1} прибрала`)
+    await load()
+  }
   const setWm = async (wm: PostWm) => {
     if (wm === curWm) return
     if (!(await act('watermark', { wm }))) return
@@ -653,6 +668,13 @@ export function PostScreen({ id, index, total, doneIds, order, onBack, onNext, o
                         <button key={k} className={curWm === k ? 'on' : ''} disabled={busy} onClick={() => void setWm(k)}>{WM_NAME[k]}</button>
                       ))}
                     </div>
+                    {curWm !== 'off' && (
+                      <div className="qchips">
+                        <button className={curSlideWm ? 'on' : ''} disabled={busy} onClick={() => void toggleSlideWm()}>
+                          {curSlideWm ? `Знак на фото ${slide + 1} ✓` : `Знак на фото ${slide + 1} — нема`}
+                        </button>
+                      </div>
+                    )}
                   </>
                 )}
                 {view === 'new' && !published && (

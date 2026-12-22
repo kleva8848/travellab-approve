@@ -1,7 +1,7 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node'
 import { db, fail, requireUser } from '../server/http.js'
 import { insertOwnMedia, insertOwnVideo, isUploadPath, uploadExists, uploadSize, uploadUrl } from '../server/media.js'
-import { cleanSpec, photoPreview, POST_WM, previewUrls, refreshPhotoStory, retryVideo, sendStory, sendToChat, swapPhotoStory, type PhotoEdit, type PhotoSpec, type PostWm } from '../server/render.js'
+import { cleanSpec, photoPreview, POST_WM, previewUrls, carrySlide, refreshPhotoStory, retryVideo, sendStory, sendToChat, swapPhotoStory, wmDefaultOn, type PhotoEdit, type PhotoSpec, type PostWm } from '../server/render.js'
 import { isStyle, resetPreset, savePreset } from '../server/presets.js'
 import { inquiryCounts, notifyN8n, openQuestions } from '../server/review.js'
 import { getSettings } from '../server/http.js'
@@ -123,7 +123,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         if (r.error.code === 'P0409' || /version_conflict/.test(r.error.message)) return void conflict()
         throw r.error
       }
-      const swapped = Boolean(r.data && (r.data as { id?: string }).id)
+      const nv = r.data as { id?: string; media_ids?: string[] } | null
+      const swapped = Boolean(nv?.id)
+      // написи й знак цього слайда переходять на нове фото (правка Іри 22.12)
+      if (swapped) await carrySlide(nv!.id!, mid, nv!.media_ids?.[slide])
       return void res.json({ ok: true, swapped })
     }
 
@@ -300,18 +303,33 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     // Водяний знак на всіх фото поста (горизонтальний / рукописний / без) — нова версія з тим самим текстом,
     // лише render_params.wm; агент не задіяний (раніше «заміни знак» у «До фото» йшло в генератор і переписувало текст)
+    // media_id + on (правка Іри 22.12): знак лише на цьому фото — є / нема (render_params.wm_slides); дефолт — без знака на обкладинці
     if (b.action === 'watermark') {
-      if (!POST_WM.includes(b.wm as PostWm)) return void res.status(400).json({ error: 'bad wm' })
+      const one = typeof b.media_id === 'string' && typeof b.on === 'boolean'
+      if (!one && !POST_WM.includes(b.wm as PostWm)) return void res.status(400).json({ error: 'bad wm' })
       const p = await db().from('content_plan').select('review_status, version_no, current_version_id, published_at').eq('id', b.id).maybeSingle()
       if (p.error) throw p.error
       if (!p.data?.current_version_id || p.data.version_no !== expected || p.data.published_at || p.data.review_status === 'regenerating') return void conflict()
-      const v = await db().from('post_versions').select('render_params').eq('id', p.data.current_version_id).maybeSingle()
+      const v = await db().from('post_versions').select('render_params, media_ids').eq('id', p.data.current_version_id).maybeSingle()
       if (v.error) throw v.error
       const params = (v.data?.render_params as Record<string, unknown> | null) ?? {}
-      if ((params.wm ?? 'wm1') === b.wm) return void res.json({ ok: true })
+      let next: Record<string, unknown>
+      if (one) {
+        const ids = (v.data?.media_ids as string[] | null) ?? []
+        const mid = String(b.media_id)
+        if (!ids.includes(mid)) return void conflict()
+        const slides = { ...((params.wm_slides as Record<string, boolean> | undefined) ?? {}) }
+        if (b.on === wmDefaultOn(ids[0] === mid)) delete slides[mid]
+        else slides[mid] = Boolean(b.on)
+        if (JSON.stringify(slides) === JSON.stringify(params.wm_slides ?? {})) return void res.json({ ok: true })
+        next = { ...params, wm_slides: slides }
+      } else {
+        if ((params.wm ?? 'wm1') === b.wm) return void res.json({ ok: true })
+        next = { ...params, wm: b.wm }
+      }
       const r = await db().rpc('tl_add_version', {
         p_content_plan_id: b.id, p_text: null, p_trigger: 'photo_edit', p_expected_version_no: expected,
-        p_render_params: { ...params, wm: b.wm }, p_prompt_version: 'photo_look', p_review_status: p.data.review_status,
+        p_render_params: next, p_prompt_version: 'photo_look', p_review_status: p.data.review_status,
       })
       if (r.error) {
         if (r.error.code === 'P0409' || /version_conflict/.test(r.error.message)) return void conflict()
@@ -403,6 +421,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const dim = (x: unknown) => (Number.isInteger(x) && (x as number) > 0 && (x as number) < 20000 ? (x as number) : null)
       const mime = i.mime === 'video/mp4' ? 'video/mp4' : 'video/quicktime'
       const mid = await insertOwnVideo({ hotel_id: p.data.hotel_id, src_path: String(i.path), dur, width: dim(i.width), height: dim(i.height), mime, size: real })
+      const replaced = replace ? ids[slide] : null
       if (replace) ids[slide] = mid
       else ids.push(mid)
       const r = await db().rpc('tl_add_version', {
@@ -413,6 +432,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         if (r.error.code === 'P0409' || /version_conflict/.test(r.error.message)) return void conflict()
         throw r.error
       }
+      if (replaced) await carrySlide((r.data as { id: string }).id, replaced, mid)
       return void res.json({ ok: true, media_ids: [mid], added: 1 })
     }
 
@@ -434,7 +454,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       for (const i of items) newIds.push(await insertOwnMedia({ hotel_id: p.data.hotel_id, storage_path: String(i.path), width: dim(i.width), height: dim(i.height) }))
       const ids = [...((v.data?.media_ids as string[] | undefined) ?? [])]
       const slide = Number(b.slide_idx)
-      if (b.mode === 'replace' && newIds.length === 1 && Number.isInteger(slide) && slide >= 0 && slide < ids.length) ids[slide] = newIds[0]
+      let replaced: string | null = null
+      if (b.mode === 'replace' && newIds.length === 1 && Number.isInteger(slide) && slide >= 0 && slide < ids.length) { replaced = ids[slide]; ids[slide] = newIds[0] }
       else ids.push(...newIds)
       const r = await db().rpc('tl_add_version', {
         p_content_plan_id: b.id, p_text: null, p_trigger: 'own_photo', p_expected_version_no: expected,
@@ -444,6 +465,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         if (r.error.code === 'P0409' || /version_conflict/.test(r.error.message)) return void conflict()
         throw r.error
       }
+      if (replaced) await carrySlide((r.data as { id: string }).id, replaced, newIds[0])
       // Опис і теги — у фоні (n8n Vision), апці не чекати
       await Promise.all(newIds.map((id) => notifyN8n({ media_id: id }, 'travellab-media-describe')))
       return void res.json({ ok: true, media_id: newIds[0], added: newIds.length })

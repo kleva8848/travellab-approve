@@ -105,6 +105,8 @@ export type RenderParams = {
   // Текст Іри з редактора (сет 5) — за media_id; є спека → старі текстові правки фото не діють
   photo_spec?: Record<string, PhotoSpec>
   wm?: PostWm
+  // На якому фото знак (правка Іри 22.12): media_id → true / false; нема ключа — дефолт (обкладинка без знака, решта зі знаком)
+  wm_slides?: Record<string, boolean>
   // Шрифтова пара поста (сет 6): за рубрикою або як обрала Іра; classic — вигляд до сету 6
   visual_style?: VisualStyle
 }
@@ -738,10 +740,13 @@ const demo = (() => {
         p.versions.push({ ...prev, id: `${id}-v${n}`, version_no: n, image_v: prev.image_v + 1, trigger: 'photo_edit', prompt_version: 'photo_look', comment_id: null, render_params: { ...prev.render_params, photo_edits: edits } })
         Object.assign(p.plan, { version_no: n, current_version_id: `${id}-v${n}` })
       }
-      if (action === 'watermark' && extra.wm) {
+      if (action === 'watermark' && (extra.wm || (extra.media_id && typeof extra.on === 'boolean'))) {
         const prev = p.versions.at(-1)!
         const n = p.versions.length + 1
-        p.versions.push({ ...prev, id: `${id}-v${n}`, version_no: n, image_v: prev.image_v + 1, trigger: 'photo_edit', prompt_version: 'photo_look', comment_id: null, render_params: { ...prev.render_params, wm: extra.wm } })
+        const rp = extra.media_id && typeof extra.on === 'boolean'
+          ? { ...prev.render_params, wm_slides: { ...(prev.render_params?.wm_slides ?? {}), [extra.media_id]: extra.on } }
+          : { ...prev.render_params, wm: extra.wm }
+        p.versions.push({ ...prev, id: `${id}-v${n}`, version_no: n, image_v: prev.image_v + 1, trigger: 'photo_edit', prompt_version: 'photo_look', comment_id: null, render_params: rp })
         Object.assign(p.plan, { version_no: n, current_version_id: `${id}-v${n}` })
       }
       if (action === 'answer_data') {
