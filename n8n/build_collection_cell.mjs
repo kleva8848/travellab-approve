@@ -1,5 +1,5 @@
 // node n8n/build_collection_cell.mjs [dump | test-dump | create | update <id> | test-create | test-update <id>]
-// Прод WF-072: (після деплою) · тест: IkRG4SMJJeElFOtS (вимкнений, кличе тест-копію WF-070 0UV2H7DGlTq4CL0u)
+// Прод WF-072: PRH5O4xCJzP5QWKG (active, 22.12) · тест: IkRG4SMJJeElFOtS (вимкнений, кличе тест-копію WF-070 0UV2H7DGlTq4CL0u)
 // Правки Іри 22.12 («де він не знайшов фото — прогалина, нічого не поставиш»; «інші зображення, не лише з першого разу, декілька генерацій»).
 // «[TravelLab] Collection Cell Photos (webhook)» (WF-072): «Інша фотка» / «Знайти фото» в клітинці підбірки в апці, коли своїх фото Іри
 // і знайдених раніше під цей пункт уже немає → апка (server/coll_edit.ts startSearch) кличе цей webhook → той самий агент пошуку WF-070
