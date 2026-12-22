@@ -448,12 +448,29 @@ async function prepare(planId: string): Promise<Prepared> {
   const platform = String(p.data.platform)
   const text = String(v.data?.text ?? '')
   const params = (v.data?.render_params as Record<string, unknown>) ?? {}
-  const edits = (params.photo_edits as Record<string, PhotoEdit> | undefined) ?? {}
-  const specs = (params.photo_spec as Record<string, PhotoSpec> | undefined) ?? {}
+  let edits = (params.photo_edits as Record<string, PhotoEdit> | undefined) ?? {}
+  let specs = (params.photo_spec as Record<string, PhotoSpec> | undefined) ?? {}
   const withPath = ids.filter((id) => pathOf.get(id))
   const order = [...new Set(withPath)]
   const first = order[0]
   const rest = order.slice(1)
+  // Будь-яка заміна фото на слайді (і з апки, і ботом / агентом фото в n8n): написи Іри, знак і підпис переходять на нове фото
+  // (правка Іри 22.12). Заміна = на тій самій позиції старе фото зникло з поста, а нове ще не мало своїх правок
+  const lastIds = typeof (params.photo_story as PhotoStory | undefined)?.media_key === 'string' ? (params.photo_story as PhotoStory).media_key.split(',').filter(Boolean) : []
+  if (lastIds.length === order.length && v.data) {
+    let moved = false
+    order.forEach((nid, k) => {
+      const oid = lastIds[k]
+      if (!oid || oid === nid || order.includes(oid) || lastIds.includes(nid)) return
+      if (carryInto(params, oid, nid)) moved = true
+    })
+    if (moved) {
+      const r = await db().from('post_versions').update({ render_params: params }).eq('id', v.data.id)
+      if (r.error) throw r.error
+      edits = (params.photo_edits as Record<string, PhotoEdit> | undefined) ?? {}
+      specs = (params.photo_spec as Record<string, PhotoSpec> | undefined) ?? {}
+    }
+  }
   // Слайд Іри (її текст, «без тексту» або спека з редактора) — «свій»: агент його не переписує й не перегенеровує ніколи
   const own = (id: string) => edits[id]?.title !== undefined || edits[id]?.text === 'off' || Boolean(specs[id])
   const fixedOf = (id: string): string | null => {
@@ -587,7 +604,7 @@ async function prepare(planId: string): Promise<Prepared> {
     const swipe = order.length > 1 && id === first
     // Читабельність (Сет T1): лише текст агента на фото незатвердженого поста; написи Іри (спека) і відео не чіпаємо
     const legible = !frozen && Boolean(sl && t?.title) && !videos.has(id)
-    const sw = slideWm(params, id, id === first, wm)
+    const sw = slideWm(params, id, i === 0, wm) // обкладинка = перший слайд (як бачить апка: media_ids[0])
     const h = slideHash(platform, `${tag}|${sw ?? ''}`, { id, text: t, spec, look: sl, swipe, legible }, edits[id])
     const vm = videos.get(id)
     if (vm?.file) {
@@ -610,22 +627,26 @@ async function prepare(planId: string): Promise<Prepared> {
 // переходять на нове фото — правка Іри 22.12 «при будь-яких змінах обкладинка й тексти лишаються». Кроп / обробка / яскравість —
 // про конкретний кадр, їх не переносимо. Пишемо в ту саму (щойно створену) версію, без нової
 const CARRY: (keyof PhotoEdit)[] = ['text', 'title', 'kicker', 'size', 'width', 'veil']
+// Переносить у rp (на місці) правки старого фото на нове; true — щось перенесли. Нове фото вже має свої правки — не перезаписуємо
+function carryInto(rp: Record<string, unknown>, oldId: string, newId: string): boolean {
+  let changed = false
+  const edits = (rp.photo_edits as Record<string, PhotoEdit> | undefined) ?? {}
+  const moved = Object.fromEntries(Object.entries(edits[oldId] ?? {}).filter(([k]) => CARRY.includes(k as keyof PhotoEdit))) as PhotoEdit
+  if (Object.keys(moved).length && !Object.keys(edits[newId] ?? {}).some((k) => CARRY.includes(k as keyof PhotoEdit))) { edits[newId] = { ...(edits[newId] ?? {}), ...moved }; rp.photo_edits = edits; changed = true }
+  const specs = (rp.photo_spec as Record<string, PhotoSpec> | undefined) ?? {}
+  if (specs[oldId] && !specs[newId]) { specs[newId] = specs[oldId]; rp.photo_spec = specs; changed = true }
+  const wms = (rp.wm_slides as Record<string, boolean> | undefined) ?? {}
+  if (typeof wms[oldId] === 'boolean' && wms[newId] === undefined) { wms[newId] = wms[oldId]; rp.wm_slides = wms; changed = true }
+  const st = rp.photo_story as PhotoStory | undefined
+  if (st?.items?.[oldId] && !st.items[newId]) { rp.photo_story = { ...st, items: { ...st.items, [newId]: { ...st.items[oldId], zone_hint: null } } }; changed = true }
+  return changed
+}
 export async function carrySlide(versionId: string, oldId: string | null | undefined, newId: string | null | undefined): Promise<void> {
   if (!versionId || !oldId || !newId || oldId === newId) return
   const v = await db().from('post_versions').select('render_params').eq('id', versionId).maybeSingle()
   if (v.error) throw v.error
-  const rp: Record<string, unknown> = { ...((v.data?.render_params as Record<string, unknown> | null) ?? {}) }
-  let changed = false
-  const edits = { ...((rp.photo_edits as Record<string, PhotoEdit> | undefined) ?? {}) }
-  const moved = Object.fromEntries(Object.entries(edits[oldId] ?? {}).filter(([k]) => CARRY.includes(k as keyof PhotoEdit))) as PhotoEdit
-  if (Object.keys(moved).length) { edits[newId] = { ...(edits[newId] ?? {}), ...moved }; rp.photo_edits = edits; changed = true }
-  const specs = { ...((rp.photo_spec as Record<string, PhotoSpec> | undefined) ?? {}) }
-  if (specs[oldId] && !specs[newId]) { specs[newId] = specs[oldId]; rp.photo_spec = specs; changed = true }
-  const wms = { ...((rp.wm_slides as Record<string, boolean> | undefined) ?? {}) }
-  if (typeof wms[oldId] === 'boolean' && wms[newId] === undefined) { wms[newId] = wms[oldId]; rp.wm_slides = wms; changed = true }
-  const st = rp.photo_story as PhotoStory | undefined
-  if (st?.items?.[oldId] && !st.items[newId]) { rp.photo_story = { ...st, items: { ...st.items, [newId]: { ...st.items[oldId], zone_hint: null } } }; changed = true }
-  if (!changed) return
+  const rp: Record<string, unknown> = (v.data?.render_params as Record<string, unknown> | null) ?? {}
+  if (!carryInto(rp, oldId, newId)) return
   const r = await db().from('post_versions').update({ render_params: rp }).eq('id', versionId)
   if (r.error) throw r.error
 }
