@@ -133,7 +133,7 @@ export type VideoCard = Pick<VideoDraft, 'id' | 'name' | 'format' | 'platform' |
 export type VideoGap = { plan_id: string; scheduled_for: string; format: 'stories' | 'reel'; topic: string; need: string | null }
 // Відео-референс (SQL 029, montage-test/video_refs.py): Іра кинула посилання / файл → розбір → рілс з її кадрів або «бракує»
 export type VideoRef = {
-  id: string; url: string | null; file: boolean; note: string | null
+  id: string; url: string | null; file: boolean; files?: number; note: string | null
   status: 'queued' | 'working' | 'ready' | 'gap' | 'error'; step: 'download' | 'analyze' | 'build' | null
   need: string | null; error: string | null; draft_id: string | null; created_at: string
   summary: string | null; shots: number | null; dur: number | null; why: string | null; verdict: string | null
@@ -247,7 +247,7 @@ export const demoVideoRefs: VideoRef[] = [
     shots: 11, dur: 61, why: null, verdict: 'gap', need: 'спальня вілли: ліжко, світло, 2–3 відео по 5–10 с; тераса з басейном над морем, ходьба з камерою, 5–10 с' },
   { id: 'demo-ref-2', url: 'https://www.instagram.com/reel/abc/', file: false, note: 'Мальдіви', status: 'queued', step: null, error: null, draft_id: null,
     created_at: new Date(Date.now() - 20_000).toISOString(), summary: null, shots: null, dur: null, why: null, verdict: null, need: null },
-  { id: 'demo-ref-3', url: null, file: true, note: null, status: 'working', step: 'analyze', error: null, draft_id: null,
+  { id: 'demo-ref-3', url: null, file: true, files: 4, note: null, status: 'working', step: 'analyze', error: null, draft_id: null,
     created_at: new Date(Date.now() - 95_000).toISOString(), summary: null, shots: null, dur: null, why: null, verdict: null, need: null },
   { id: 'demo-ref-4', url: 'https://www.tiktok.com/@a/video/1', file: false, note: null, status: 'working', step: 'build', error: null, draft_id: null,
     created_at: new Date(Date.now() - 170_000).toISOString(), summary: null, shots: null, dur: null, why: null, verdict: null, need: null },

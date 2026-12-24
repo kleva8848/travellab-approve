@@ -6,8 +6,11 @@ import type { VideoRef } from '../lib/video'
 import { Label } from './ui'
 
 // Відео-референс (SQL 029, Сет 3): Іра кидає посилання на чужий рілс (або сам файл) → агент повторює монтаж з її кадрів
-// (montage-test/video_refs.py, 1–3 хв) → чернетка з'являється у «Відео» вище; або каже простими словами, яких кадрів бракує.
-const REF_LIM = { minSec: 2, maxSec: 180, maxMb: 100 }
+// (montage-test/video_refs.py, 1–3 хв) → чернетка з'являється у «Відео» вище. Збирає з того, що є (21.12); «зробимо пізніше» — лише коли
+// кадрів зовсім нема, без «бракує даних» в очах Іри (конкретика — video_refs.need для Влада).
+const REF_LIM = { minSec: 1, maxSec: 180, maxMb: 100 }
+// Кілька файлів = один приклад (усі відео каруселі по порядку), SQL 032. Іра 18.12: «не можу декілька одразу вибрати»
+const MAX_FILES = 10
 // Етапи воркера (video_refs.py): у черзі → скачую → розбираю → збираю → готово / бракує
 const STAGES = ['У черзі', 'Скачую', 'Розбираю', 'Збираю']
 const STAGE_AT: Record<string, number> = { download: 1, analyze: 2, build: 3 }
@@ -28,7 +31,7 @@ export function VideoRefs({ refs, onChanged, onOpenVideo }: { refs: VideoRef[]; 
     return () => clearInterval(t)
   }, [pending, onChanged])
 
-  const send = async (p: { url?: string; path?: string }) => {
+  const send = async (p: { url?: string; path?: string; paths?: string[] }) => {
     await addVideoRef({ ...p, note: note.trim() || undefined })
     haptic('success')
     setUrl('')
@@ -43,16 +46,22 @@ export function VideoRefs({ refs, onChanged, onOpenVideo }: { refs: VideoRef[]; 
     try { await send({ url: url.trim() }) } catch (e) { haptic('error'); setMsg(e instanceof Error ? e.message : 'Не вийшло') } finally { setBusy('') }
   }
 
-  const pickFile = async (list: FileList | null) => {
-    const file = list?.[0]
-    if (!file) return
+  const pickFiles = async (list: FileList | null) => {
+    const files = Array.from(list ?? [])
+    if (!files.length) return
+    if (files.length > MAX_FILES) return setMsg(`Не більше ${MAX_FILES} відео за раз — як в одній каруселі`)
     setBusy('Перевіряю відео…')
     try {
-      const clip = await probeClip(file, REF_LIM)
-      URL.revokeObjectURL(clip.preview)
-      const u = await videoRefUploadUrl(clip.ext)
-      if (!isDemo) await putClip(u.signed_url, file, (pct) => setBusy(`Завантажую ${pct}%`))
-      await send({ path: u.path })
+      const paths: string[] = []
+      for (const [i, file] of files.entries()) {
+        const clip = await probeClip(file, REF_LIM)
+        URL.revokeObjectURL(clip.preview)
+        const u = await videoRefUploadUrl(clip.ext)
+        const tag = files.length > 1 ? `${i + 1} з ${files.length} · ` : ''
+        if (!isDemo) await putClip(u.signed_url, file, (pct) => setBusy(`Завантажую ${tag}${pct}%`))
+        paths.push(u.path)
+      }
+      await send(paths.length === 1 ? { path: paths[0] } : { paths })
     } catch (e) {
       haptic('error')
       setMsg(e instanceof Error ? e.message : 'Відео не завантажилось')
@@ -70,17 +79,17 @@ export function VideoRefs({ refs, onChanged, onOpenVideo }: { refs: VideoRef[]; 
       <Label>🎞 Відео як у референсі</Label>
       <div className="card">
         <div className="text-[13.5px] leading-snug" style={{ color: 'var(--hint)' }}>
-          Сподобався чужий рілс? Встав посилання — агент повторить монтаж (ритм, тип кадрів, де текст) з твоїх відео. Їхній текст і музику не копіює.
+          Сподобався чужий рілс чи карусель з відео? Встав посилання — агент повторить монтаж (ритм, тип кадрів, де текст) з твоїх відео, навіть якщо точно таких кадрів нема. Їхній текст і музику не копіює.
         </div>
         <input className="in mt-2.5 block w-full" inputMode="url" placeholder="https://www.instagram.com/reel/…" value={url} disabled={Boolean(busy)}
           onChange={(e) => { setUrl(e.target.value); setMsg('') }} />
         <input className="in mt-2 block w-full" placeholder="Про що (необовʼязково): «Мальдіви, для пари»" value={note} maxLength={300} disabled={Boolean(busy)}
           onChange={(e) => setNote(e.target.value)} />
         <button className="btn mt-2.5" disabled={Boolean(busy) || !url.trim()} onClick={() => void submitUrl()}>{busy || 'Зробити так само'}</button>
-        <button className="btn sec mt-2" disabled={Boolean(busy)} onClick={() => fileRef.current?.click()}>Надіслати файл</button>
-        <input ref={fileRef} type="file" accept="video/*" hidden onChange={(e) => { void pickFile(e.target.files); e.target.value = '' }} />
+        <button className="btn sec mt-2" disabled={Boolean(busy)} onClick={() => fileRef.current?.click()}>Надіслати файли</button>
+        <input ref={fileRef} type="file" accept="video/*" multiple hidden onChange={(e) => { void pickFiles(e.target.files); e.target.value = '' }} />
         {msg && <div className="mt-2 text-[13px] leading-snug">{msg}</div>}
-        <div className="mt-1.5 text-[12px] leading-snug" style={{ color: 'var(--hint)' }}>Якщо за посиланням не вийде — збережи відео на телефон (або запиши екран) і натисни «Надіслати файл». З YouTube одразу надсилай файлом.</div>
+        <div className="mt-1.5 text-[12px] leading-snug" style={{ color: 'var(--hint)' }}>Файлами — лише приклад, який подобається (не свої кадри: їх агент бере з бібліотеки сам). Карусель — виділи всі її відео одразу, це буде один приклад. З YouTube — одразу файлом.</div>
 
         {refs.map((r) => <RefRow key={r.id} r={r} onOpenVideo={onOpenVideo} act={act} />)}
       </div>
@@ -89,7 +98,7 @@ export function VideoRefs({ refs, onChanged, onOpenVideo }: { refs: VideoRef[]; 
 }
 
 function RefRow({ r, onOpenVideo, act }: { r: VideoRef; onOpenVideo: (id: string) => void; act: (a: 'ref_retry' | 'ref_hide', id: string) => void }) {
-  const src = r.file ? 'Твій файл' : shortUrl(r.url)
+  const src = (r.files ?? 0) > 1 ? `${r.files} файли` : r.file ? 'Твій файл' : shortUrl(r.url)
   const working = r.status === 'queued' || r.status === 'working'
   return (
     <div className="mt-3 pt-2.5" style={{ borderTop: '.5px solid var(--line)' }}>
@@ -102,7 +111,7 @@ function RefRow({ r, onOpenVideo, act }: { r: VideoRef; onOpenVideo: (id: string
       {working && <Progress r={r} />}
       {r.summary && <div className="mt-1 text-[13px] leading-snug" style={{ color: 'var(--hint)' }}>Що в референсі: {r.summary}{r.shots ? ` (${r.shots} кадрів за ${Math.round(r.dur ?? 0)} с)` : ''}</div>}
       {r.status === 'ready' && r.why && <div className="mt-1 text-[13px] leading-snug">{r.why}</div>}
-      {r.status === 'gap' && <div className="mt-1 text-[13px] leading-snug">Поки не вистачає даних для цього рілса — зробимо його пізніше, після запуску сайту. Нічого закидати не треба.</div>}
+      {r.status === 'gap' && <div className="mt-1 text-[13px] leading-snug">Розібрала. Цей рілс зберу трохи пізніше — Влад підкине кадри. Тобі нічого робити не треба.</div>}
       {r.error && <div className="mt-1 text-[13px] leading-snug">{r.error}</div>}
       {r.status === 'ready' && r.draft_id && <button className="btn mt-2" onClick={() => { haptic('tap'); onOpenVideo(r.draft_id!) }}>▶ Подивитись рілс</button>}
       <div className="mt-1.5 flex gap-3 text-[13px]">

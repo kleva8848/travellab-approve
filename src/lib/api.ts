@@ -387,10 +387,10 @@ export async function getVideos(): Promise<VideoList> {
 }
 
 // Відео-референс: посилання або файл (спершу ref_upload_url → PUT у Storage → ref_add з path)
-export async function addVideoRef(p: { url?: string; path?: string; note?: string }): Promise<VideoRef> {
+export async function addVideoRef(p: { url?: string; path?: string; paths?: string[]; note?: string }): Promise<VideoRef> {
   if (isDemo) {
     await wait(300)
-    const ref: VideoRef = { id: `demo-${Date.now()}`, url: p.url ?? null, file: Boolean(p.path), note: p.note ?? null, status: 'queued', step: null, need: null, error: null,
+    const ref: VideoRef = { id: `demo-${Date.now()}`, url: p.url ?? null, file: Boolean(p.path || p.paths?.length), files: p.paths?.length ?? (p.path ? 1 : 0), note: p.note ?? null, status: 'queued', step: null, need: null, error: null,
       draft_id: null, created_at: new Date().toISOString(), summary: null, shots: null, dur: null, why: null, verdict: null }
     demoVideoRefs.unshift(ref)
     return ref

@@ -6,10 +6,13 @@ import { isUploadPath, uploadSize, uploadUrl } from './media.js'
 
 const HOSTS = ['instagram.com', 'tiktok.com', 'youtube.com', 'youtu.be', 'pinterest.com', 'pin.it']
 export const REF_MAX_MB = 100
+export const REF_MAX_FILES = 10
 const LIST_DAYS = 30
+// '*' — щоб src_paths (SQL 032) підхопився, коли є, і нічого не ламалось, поки SQL не запущено
+const REF_COLS = '*'
 
 type RefRow = {
-  id: string; url: string | null; src_path: string | null; note: string | null; status: string; step: string | null
+  id: string; url: string | null; src_path: string | null; src_paths?: string[] | null; note: string | null; status: string; step: string | null
   analysis: { dur?: number; summary?: string; shots?: unknown[]; result?: { verdict?: string; why?: string } } | null
   need: string | null; draft_id: string | null; error: string | null; created_at: string
 }
@@ -34,7 +37,7 @@ export function cleanRefUrl(raw: unknown): string | null {
 function view(r: RefRow) {
   const a = r.analysis ?? {}
   return {
-    id: r.id, url: r.url, file: Boolean(r.src_path), note: r.note, status: r.status, step: r.step, need: r.need, error: r.error,
+    id: r.id, url: r.url, file: Boolean(r.src_path), files: r.src_paths?.length || (r.src_path ? 1 : 0), note: r.note, status: r.status, step: r.step, need: r.need, error: r.error,
     draft_id: r.draft_id, created_at: r.created_at,
     summary: a.summary ?? null, shots: Array.isArray(a.shots) ? a.shots.length : null, dur: a.dur ?? null,
     why: a.result?.why ?? null, verdict: a.result?.verdict ?? null,
@@ -45,7 +48,7 @@ export type RefView = ReturnType<typeof view>
 // Останні заявки (30 днів, не приховані). Без SQL 029 (нема таблиці) — порожньо, решта «Сьогодні» працює
 export async function listRefs(): Promise<RefView[]> {
   const since = new Date(Date.now() - LIST_DAYS * 86400e3).toISOString()
-  const r = await db().from('video_refs').select('id, url, src_path, note, status, step, analysis, need, draft_id, error, created_at')
+  const r = await db().from('video_refs').select(REF_COLS)
     .eq('hidden', false).gte('created_at', since).order('created_at', { ascending: false }).limit(8)
   return r.error ? [] : ((r.data ?? []) as RefRow[]).map(view)
 }
@@ -53,26 +56,29 @@ export async function listRefs(): Promise<RefView[]> {
 // Нова заявка: url або path (файл уже в Storage за підписаним посиланням) + необов'язкова примітка «про що»
 export async function addRef(b: Record<string, unknown>, userId: number): Promise<{ code: number; error?: string; ref?: RefView }> {
   const note = String(b.note ?? '').trim().slice(0, 300) || null
-  let row: { url?: string; src_path?: string }
-  if (b.path) {
-    const path = String(b.path)
-    if (!isUploadPath('ref', path, true)) return { code: 400, error: 'bad path' }
-    const size = await uploadSize(path)
-    if (size == null) return { code: 400, error: 'Файл не дійшов — спробуй ще раз' }
-    if (size > REF_MAX_MB * 1024 * 1024) return { code: 400, error: `Файл більший за ${REF_MAX_MB} МБ` }
-    row = { src_path: path }
+  let row: { url?: string; src_path?: string; src_paths?: string[] }
+  // path — один файл; paths — кілька (усі відео каруселі однією заявкою, SQL 032), до REF_MAX_FILES по порядку
+  const paths = (Array.isArray(b.paths) ? b.paths : b.path ? [b.path] : []).map(String).slice(0, REF_MAX_FILES + 1)
+  if (paths.length) {
+    if (paths.length > REF_MAX_FILES) return { code: 400, error: `Не більше ${REF_MAX_FILES} файлів за раз` }
+    if (paths.some((p) => !isUploadPath('ref', p, true)) || new Set(paths).size !== paths.length) return { code: 400, error: 'bad path' }
+    const sizes = await Promise.all(paths.map(uploadSize))
+    if (sizes.some((s) => s == null)) return { code: 400, error: 'Файл не дійшов — спробуй ще раз' }
+    if (sizes.some((s) => (s ?? 0) > REF_MAX_MB * 1024 * 1024)) return { code: 400, error: `Файл більший за ${REF_MAX_MB} МБ` }
+    // один файл — без src_paths (працює й до SQL 032)
+    row = paths.length === 1 ? { src_path: paths[0] } : { src_path: paths[0], src_paths: paths }
   } else {
     const url = cleanRefUrl(b.url)
     if (!url) return { code: 400, error: 'Встав посилання на рілс з Instagram, TikTok або YouTube Shorts' }
     // те саме посилання вже в роботі — не дублюємо
-    const same = await db().from('video_refs').select('id, url, src_path, note, status, step, analysis, need, draft_id, error, created_at')
+    const same = await db().from('video_refs').select(REF_COLS)
       .eq('url', url).in('status', ['queued', 'working']).limit(1)
     if (same.error) return { code: 500, error: schemaHint(same.error.message) }
     if (same.data?.length) return { code: 200, ref: view(same.data[0] as RefRow) }
     row = { url }
   }
   const ins = await db().from('video_refs').insert({ ...row, note, created_by: userId })
-    .select('id, url, src_path, note, status, step, analysis, need, draft_id, error, created_at').single()
+    .select(REF_COLS).single()
   if (ins.error) return { code: 500, error: schemaHint(ins.error.message) }
   return { code: 200, ref: view(ins.data as RefRow) }
 }
@@ -94,5 +100,6 @@ export async function hideRef(id: string): Promise<boolean> {
 export const refUploadUrl = (ext: 'mov' | 'mp4') => uploadUrl('ref', ext)
 
 function schemaHint(msg: string) {
+  if (/src_paths/.test(msg)) return 'Кілька файлів одразу ще налаштовуємо (Влад запускає SQL 032) — поки надішли один файл'
   return /video_refs/.test(msg) && /does not exist|schema cache/.test(msg) ? 'Референси ще налаштовуємо (Влад запускає SQL 029)' : msg
 }

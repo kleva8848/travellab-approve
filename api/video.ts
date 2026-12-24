@@ -27,7 +27,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 //      { action: 'cover_media', id } — фото з бази для фону (сет 3): цього місця першими, вертикальні першими → { ok, items: [{media_id, url, here, vertical}] }
 //      { action: 'cover_titles', id, spec? } — 3–4 AI-варіанти заголовка (n8n «Video Cover Titles», 5–20 с); нічого не зберігає → { ok, titles }
 // Референси (SQL 029, воркер montage-test/video_refs.py), без id відео:
-//      { action: 'ref_add', url? | path?, note? } — посилання на чужий рілс або файл (після ref_upload_url) → { ok, ref }
+//      { action: 'ref_add', url? | path? | paths?[], note? } — посилання на чужий рілс або файл(и) (після ref_upload_url; paths — до 10 відео
+//        одного прикладу, напр. уся карусель, SQL 032) → { ok, ref }
 //      { action: 'ref_upload_url', ext: 'mov'|'mp4' } → { ok, path, signed_url } · { action: 'ref_retry' | 'ref_hide', ref_id }
 // Відповідь POST → { ok, status, updated_at }. Фінальний mp4 з шарами збирає montage-test/final_worker.py (бере approved без final_path);
 // save / approve / unapprove чистять final_* — після правки воркер збирає нове відео

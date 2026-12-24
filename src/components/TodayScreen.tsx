@@ -6,8 +6,8 @@ import { matchFilter, PlatformFilter, type Filter } from './CalendarScreen'
 import { PILLAR, PLATFORM } from './PostScreen'
 import { RulesAdmin } from './RulesAdmin'
 import { VideoRefs } from './VideoRefs'
-// Тимчасово вимкнено (19.12): «відео як у референсі» не працює, окреме тестування — Сет J
-const SHOW_VIDEO_REFS: boolean = false
+// 19.12 вимикали (Іра: «не робоче»); 21.12 перевірено на 3 референсах Влада (каруселі + рілс) — увімкнено, див. ERR-099
+const SHOW_VIDEO_REFS: boolean = true
 import { Label, Spinner } from './ui'
 import { PublishedButton, usePublished } from '../lib/usePublished'
 import { markVideoPosted, unmarkVideoPosted } from '../lib/api'
