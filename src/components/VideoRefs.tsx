@@ -12,8 +12,8 @@ const REF_LIM = { minSec: 1, maxSec: 180, maxMb: 100 }
 // Кілька файлів = один приклад (усі відео каруселі по порядку), SQL 032. Іра 18.12: «не можу декілька одразу вибрати»
 const MAX_FILES = 10
 // Етапи воркера (video_refs.py): у черзі → скачую → розбираю → збираю → готово / бракує
-const STAGES = ['У черзі', 'Скачую', 'Розбираю', 'Збираю']
-const STAGE_AT: Record<string, number> = { download: 1, analyze: 2, build: 3 }
+const STAGES = ['У черзі', 'Скачую', 'Розбираю', 'Шукаю кадри, яких бракує', 'Збираю']
+const STAGE_AT: Record<string, number> = { download: 1, analyze: 2, search: 3, build: 4 }
 const POLL_MS = 5000
 
 export function VideoRefs({ refs, onChanged, onOpenVideo }: { refs: VideoRef[]; onChanged: () => void; onOpenVideo: (id: string) => void }) {
@@ -110,6 +110,7 @@ function RefRow({ r, onOpenVideo, act }: { r: VideoRef; onOpenVideo: (id: string
       </div>
       {working && <Progress r={r} />}
       {r.summary && <div className="mt-1 text-[13px] leading-snug" style={{ color: 'var(--hint)' }}>Що в референсі: {r.summary}{r.shots ? ` (${r.shots} кадрів за ${Math.round(r.dur ?? 0)} с)` : ''}</div>}
+      {r.status === 'ready' && r.stock && <div className="mt-1 text-[13px] leading-snug" style={{ color: 'var(--hint)' }}>{r.stock}</div>}
       {r.status === 'ready' && r.why && <div className="mt-1 text-[13px] leading-snug">{r.why}</div>}
       {r.status === 'gap' && <div className="mt-1 text-[13px] leading-snug">Розібрала. Цей рілс зберу трохи пізніше — Влад підкине кадри. Тобі нічого робити не треба.</div>}
       {r.error && <div className="mt-1 text-[13px] leading-snug">{r.error}</div>}

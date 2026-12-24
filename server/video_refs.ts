@@ -50,7 +50,28 @@ export async function listRefs(): Promise<RefView[]> {
   const since = new Date(Date.now() - LIST_DAYS * 86400e3).toISOString()
   const r = await db().from('video_refs').select(REF_COLS)
     .eq('hidden', false).gte('created_at', since).order('created_at', { ascending: false }).limit(8)
-  return r.error ? [] : ((r.data ?? []) as RefRow[]).map(view)
+  if (r.error) return []
+  const rows = (r.data ?? []) as RefRow[]
+  // рядок про відкритий фотобанк (video_drafts.auto.found, воркер video_refs.py) — лише для готових, без нових кнопок
+  const ids = rows.filter((x) => x.status === 'ready' && x.draft_id).map((x) => x.draft_id as string)
+  const found = new Map<string, string>()
+  if (ids.length) {
+    const d = await db().from('video_drafts').select('id, auto').in('id', ids)
+    for (const x of (d.data ?? []) as { id: string; auto: { found?: { label?: string }[] } | null }[]) {
+      const line = stockLine(x.auto?.found)
+      if (line) found.set(x.id, line)
+    }
+  }
+  return rows.map((x) => ({ ...view(x), stock: (x.draft_id && found.get(x.draft_id)) || null }))
+}
+
+// «2 кадри з відкритого фотобанку: яхта з дрона, снорклінг.» — як stock_line у video_refs.py
+function stockLine(found: { label?: string }[] | undefined): string | null {
+  const labels = (found ?? []).map((f) => String(f.label ?? '').trim()).filter(Boolean)
+  const n = labels.length
+  if (!n) return null
+  const kadr = n % 10 === 1 && n !== 11 ? 'кадр' : n % 10 >= 2 && n % 10 <= 4 && !(n >= 12 && n <= 14) ? 'кадри' : 'кадрів'
+  return `${n} ${kadr} з відкритого фотобанку: ${labels.join(', ')}.`
 }
 
 // Нова заявка: url або path (файл уже в Storage за підписаним посиланням) + необов'язкова примітка «про що»

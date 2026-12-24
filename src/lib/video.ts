@@ -139,9 +139,10 @@ export type VideoGap = { plan_id: string; scheduled_for: string; format: 'storie
 // Відео-референс (SQL 029, montage-test/video_refs.py): Іра кинула посилання / файл → розбір → рілс з її кадрів або «бракує»
 export type VideoRef = {
   id: string; url: string | null; file: boolean; files?: number; note: string | null
-  status: 'queued' | 'working' | 'ready' | 'gap' | 'error'; step: 'download' | 'analyze' | 'build' | null
+  status: 'queued' | 'working' | 'ready' | 'gap' | 'error'; step: 'download' | 'analyze' | 'search' | 'build' | null
   need: string | null; error: string | null; draft_id: string | null; created_at: string
   summary: string | null; shots: number | null; dur: number | null; why: string | null; verdict: string | null
+  stock?: string | null   // «N кадрів з відкритого фотобанку: …» (video_drafts.auto.found)
 }
 export type VideoList = { items: VideoCard[]; gaps: VideoGap[]; refs: VideoRef[] }
 // Слот за Києвом: «Вт 27.10 о 19:00» (date — «Вт 27.10», time — «19:00»)
@@ -265,7 +266,7 @@ export const demoVideoRefs: VideoRef[] = [
   { id: 'demo-ref-4', url: 'https://www.tiktok.com/@a/video/1', file: false, note: null, status: 'working', step: 'build', error: null, draft_id: null,
     created_at: new Date(Date.now() - 170_000).toISOString(), summary: null, shots: null, dur: null, why: null, verdict: null, need: null },
   { id: 'demo-ref-5', url: 'https://www.instagram.com/reel/ok/', file: false, note: null, status: 'ready', step: null, error: null, draft_id: DEMO[0].id,
-    created_at: '2026-12-08T10:00:00Z', summary: 'Один довгий план з будівлею під небом.', shots: 2, dur: 10, why: 'Взяли прийом: довгий кадр і короткий деталь-кадр.', verdict: 'ok', need: null },
+    created_at: '2026-12-08T10:00:00Z', summary: 'Один довгий план з будівлею під небом.', shots: 2, dur: 10, why: 'Взяли прийом: довгий кадр і короткий деталь-кадр.', verdict: 'ok', need: null, stock: '2 кадри з відкритого фотобанку: яхта з дрона, снорклінг.' },
   { id: 'demo-ref-6', url: 'https://www.youtube.com/shorts/x', file: false, note: null, status: 'error', step: null, draft_id: null, need: null,
     error: 'YouTube не віддав відео за посиланням. Збережи відео на телефон і надішли сам файл.',
     created_at: '2026-12-08T09:00:00Z', summary: null, shots: null, dur: null, why: null, verdict: null },
