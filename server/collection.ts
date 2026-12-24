@@ -13,8 +13,9 @@ import { uniqueFrames } from './phash.js'
 // Сет T2 (21.12): сітку НІКОЛИ не добиваємо повтором — перед розкладкою відкидаємо той самий кадр (dHash, server/phash.ts),
 // навіть якщо він прийшов як інший media_id (MED-099 = MED-100). Менше унікальних → менше клітинок.
 
-export type CollectionCover = { kind: 'cover'; num: number; title: string; sub?: string | null }
-export type CollectionItem = { kind: 'item'; name: string }
+export type CollectionStyle = { font?: 'playfair' | 'playfair-bold' | 'montserrat'; size?: 'sm' | 'lg' }
+export type CollectionCover = { kind: 'cover'; num: number; title: string; sub?: string | null; style?: CollectionStyle | null }
+export type CollectionItem = { kind: 'item'; name: string; style?: CollectionStyle | null }
 export type CollectionText = CollectionCover | CollectionItem
 
 const W = 1080
@@ -42,6 +43,17 @@ function centreVeil(w: number, h: number, strength: number): Buffer {
   return Buffer.from(svg)
 }
 
+// Правки Іри 23.12: шрифт головного рядка і розмір. Без вибору — як було (обкладинка: Montserrat капсом, пункт: Playfair)
+const SIZE_K = { sm: 0.82, lg: 1.2 } as const
+const sizeK = (s?: CollectionStyle | null) => (s?.size ? SIZE_K[s.size] ?? 1 : 1)
+function mainFont(s: CollectionStyle | null | undefined, dflt: 'label' | 'display') {
+  const R = ROLE
+  if (!s?.font) return { f: R[dflt], upper: dflt === 'label', track: dflt === 'label' ? R.label.track : 0, lh: R[dflt].lh }
+  const f = s.font === 'montserrat' ? R.label : s.font === 'playfair-bold' ? R.displayBold : R.display
+  // Montserrat — капс з розрядкою (як рубрика), Playfair — звичайним регістром
+  return { f, upper: s.font === 'montserrat', track: s.font === 'montserrat' ? R.label.track : 0, lh: f.lh }
+}
+
 async function textPng(t: CollectionText, inner: number): Promise<Buffer> {
   const gap = Math.round(W * GAP)
   const R = ROLE
@@ -49,16 +61,21 @@ async function textPng(t: CollectionText, inner: number): Promise<Buffer> {
   if (t.kind === 'cover') {
     kids.push(el('div', { fontFamily: R.display.name, fontWeight: R.display.weight, fontSize: Math.round(inner * 0.34), lineHeight: 1, textShadow: SHADOW }, String(t.num)))
     kids.push(el('div', { height: gap, width: 1 }))
+    const m = mainFont(t.style, 'label')
+    // Playfair вужчий за капс Montserrat — той самий кегль виглядає дрібніше, тому трохи більший
+    const base = m.upper ? (t.title.length > 30 ? 0.036 : 0.044) : (t.title.length > 30 ? 0.05 : 0.058)
     kids.push(el('div', {
-      fontFamily: R.label.name, fontWeight: R.label.weight, fontSize: Math.round(inner * (t.title.length > 30 ? 0.036 : 0.044)), lineHeight: R.label.lh,
-      letterSpacing: `${R.label.track}em`, textTransform: 'uppercase', textShadow: SHADOW, whiteSpace: 'pre-line',
+      fontFamily: m.f.name, fontWeight: m.f.weight, fontSize: Math.round(inner * base * sizeK(t.style)), lineHeight: m.lh,
+      letterSpacing: `${m.track}em`, textTransform: m.upper ? 'uppercase' : 'none', textShadow: SHADOW, whiteSpace: 'pre-line',
     }, typo(t.title)))
     if (t.sub) {
       kids.push(el('div', { height: gap, width: 1 }))
       kids.push(el('div', { fontFamily: R.sub.name, fontWeight: R.sub.weight, fontSize: Math.round(inner * 0.032), lineHeight: R.sub.lh, textShadow: SHADOW, whiteSpace: 'pre-line' }, typo(t.sub)))
     }
   } else {
-    kids.push(el('div', { fontFamily: R.display.name, fontWeight: R.display.weight, fontSize: Math.round(inner * (t.name.length > 26 ? 0.05 : 0.06)), lineHeight: R.display.lh, textShadow: SHADOW, whiteSpace: 'pre-line' }, typo(t.name)))
+    const m = mainFont(t.style, 'display')
+    const base = m.upper ? (t.name.length > 26 ? 0.036 : 0.044) : (t.name.length > 26 ? 0.05 : 0.06)
+    kids.push(el('div', { fontFamily: m.f.name, fontWeight: m.f.weight, fontSize: Math.round(inner * base * sizeK(t.style)), lineHeight: m.lh, letterSpacing: `${m.track}em`, textTransform: m.upper ? 'uppercase' : 'none', textShadow: SHADOW, whiteSpace: 'pre-line' }, typo(t.name)))
   }
   const side = Math.round(W * FRAME + inner * 0.1)
   const root = el('div', {

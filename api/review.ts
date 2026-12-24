@@ -24,6 +24,9 @@ type Body = {
   chips_photo?: string[]
   version_id?: string
   slide_idx?: number
+  sub?: string
+  font?: string | null
+  size?: string | null
   path?: string
   items?: { path?: string; width?: number; height?: number; dur?: number; mime?: string; size?: number }[]
   kind?: 'photo' | 'video'
@@ -89,6 +92,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       else if (b.op === 'remove_cell' && cell !== null) op = { op: 'remove_cell', slide, cell }
       else if (b.op === 'remove_item') op = { op: 'remove_item', slide }
       else if (b.op === 'wm' && typeof b.on === 'boolean') op = { op: 'wm', slide, on: b.on }
+      else if (b.op === 'text') {
+        const str = (x: unknown) => (typeof x === 'string' ? x : undefined)
+        const font = b.font === null ? null : typeof b.font === 'string' && ['playfair', 'playfair-bold', 'montserrat'].includes(b.font) ? (b.font as 'playfair' | 'playfair-bold' | 'montserrat') : undefined
+        const size = b.size === null || b.size === 'md' ? null : b.size === 'sm' || b.size === 'lg' ? (b.size as 'sm' | 'lg') : undefined
+        op = { op: 'text', slide, text: str(b.text), sub: str(b.sub), font, size }
+      }
       else if (b.op === 'own') {
         const items = (Array.isArray(b.items) ? b.items : []).slice(0, 4)
         if (!items.length || items.some((i) => !isUploadPath(String(b.id), String(i.path ?? '')))) return void res.status(400).json({ error: 'bad path' })

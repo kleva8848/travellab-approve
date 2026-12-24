@@ -331,7 +331,7 @@ type Slide = { id: string; i: number; src: string; path: string; wm: WmKind | nu
 type VideoMeta = { status: string | null; error: string | null; dur: number | null; poster: string | null; file: string | null }
 type Prepared = { planId: string; videos: Map<string, VideoMeta>; ids: string[]; text: string; platform: string; versionNo: number; edits: Record<string, PhotoEdit>; wm: WmKind | null; wmStory: WmKind | null; first: string | undefined; slides: Slide[]; cover: (PhotoText & { zone_hint?: string | null }) | null; style: VisualStyle; presets: Record<StyleKey, Preset>; storyNote: StoryNote | null; clean: boolean; coll?: CollMeta[] }
 // Слайд підбірки для апки: що в кожній клітинці (правки Іри 22.12)
-type CollMeta = { key: string; kind: 'cover' | 'item'; name: string; cells: string[]; paths: string[]; wm: boolean; searching: boolean; note: string | null }
+type CollMeta = { key: string; kind: 'cover' | 'item'; name: string; text: string; sub: string; font: string | null; size: string | null; cells: string[]; paths: string[]; wm: boolean; searching: boolean; note: string | null }
 export type CollSlideView = Omit<CollMeta, 'paths' | 'cells'> & { cells: { media_id: string; url: string | null }[] }
 
 // Кеш експорту по слайду: ім'я файлу = хеш (фото + текст на ньому + правки + знак + платформа). Одна правка перемальовує лише свій слайд,
@@ -367,8 +367,8 @@ async function prepareCollection(planId: string, platform: string, versionNo: nu
   const wm: WmKind | null = !tag ? null : postWm(params.wm)
   const coverSrc = coverId ? pathOf.get(coverId) : undefined
   const spec: { id: string; srcs: string[]; t: CollectionText }[] = [
-    { id: coverId ?? 'coll-cover', srcs: coverSrc ? [coverSrc] : [], t: { kind: 'cover', num: Number(c.cover.num) || slidesIn.length, title: String(c.cover.title || ''), sub: c.cover.sub ?? null } },
-    ...slidesIn.map((s, k) => ({ id: items[k][0] ?? `coll-${k + 1}`, srcs: items[k].map((id) => pathOf.get(id) as string), t: { kind: 'item' as const, name: String(s.name || '') } })),
+    { id: coverId ?? 'coll-cover', srcs: coverSrc ? [coverSrc] : [], t: { kind: 'cover', num: Number(c.cover.num) || slidesIn.length, title: String(c.cover.title || ''), sub: c.cover.sub ?? null, ...(c.cover.style ? { style: c.cover.style } : {}) } },
+    ...slidesIn.map((s, k) => ({ id: items[k][0] ?? `coll-${k + 1}`, srcs: items[k].map((id) => pathOf.get(id) as string), t: { kind: 'item' as const, name: String(s.label || s.name || ''), ...(s.style ? { style: s.style } : {}) } })),
   ]
   const slides: Slide[] = spec.map((s, i) => {
     // ключ знака — слайд (coll:cover / coll:<назва пункту>), а не фото: фото в сітці Іра тепер міняє (22.12).
@@ -385,6 +385,8 @@ async function prepareCollection(planId: string, platform: string, versionNo: nu
     const stale = Boolean(it?.search && !live)
     return {
       key: collKey(c, i), kind: i ? 'item' : 'cover', name: i ? String(it?.name ?? '') : String(c.cover.title ?? ''),
+      text: i ? String(it?.label || it?.name || '') : String(c.cover.title ?? ''), sub: i ? '' : String(c.cover.sub ?? ''),
+      font: (i ? it?.style?.font : c.cover.style?.font) ?? null, size: (i ? it?.style?.size : c.cover.style?.size) ?? null,
       cells: i ? items[i - 1] : coverId ? [coverId] : [], paths: s.srcs, wm: Boolean(slides[i].wm), searching: live,
       note: stale ? 'Агент не відповів — спробуй ще раз' : it?.note ?? null,
     }

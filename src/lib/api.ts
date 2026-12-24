@@ -125,7 +125,7 @@ export type PreviewSlide =
 
 // Слайд підбірки з preview (правки Іри 22.12): що в кожній клітинці сітки 2×2; key — ключ слайда (знак), searching — агент шукає фото
 export type CollCell = { media_id: string; url: string | null }
-export type CollSlideView = { key: string; kind: 'cover' | 'item'; name: string; cells: CollCell[]; wm: boolean; searching: boolean; note: string | null }
+export type CollSlideView = { key: string; kind: 'cover' | 'item'; name: string; text: string; sub: string; font: string | null; size: string | null; cells: CollCell[]; wm: boolean; searching: boolean; note: string | null }
 
 // «Бракує даних»: питання агента, на які чекаємо відповідь Іри
 export type Question = { id: string; field: string | null; question: string; why_needed: string | null }
@@ -148,11 +148,11 @@ export type PostDetail = {
 export type CommentInput = { text: string; photo: string; chips_text: string[]; chips_photo: string[] }
 
 export type PhotoItem = { path: string; width: number; height: number; preview?: string; dur?: number; mime?: string; size?: number }
-type ActionExtra = { items?: PhotoItem[]; reason?: string; answers?: { id: string; answer: string }[]; version_id?: string; slide_idx?: number; path?: string; mode?: 'replace' | 'add'; width?: number; height?: number; preview?: string; date?: string; time?: string; on?: boolean; media_id?: string; edit?: { [K in keyof PhotoEdit]?: PhotoEdit[K] | null }; wm?: PostWm; spec?: PhotoSpec | null; style?: StyleKey; kind?: 'photo' | 'video'; ext?: 'mov' | 'mp4'; op?: 'swap' | 'own' | 'remove_cell' | 'remove_item' | 'wm'; cell?: number | null }
+type ActionExtra = { text?: string; sub?: string; font?: string | null; size?: string | null; items?: PhotoItem[]; reason?: string; answers?: { id: string; answer: string }[]; version_id?: string; slide_idx?: number; path?: string; mode?: 'replace' | 'add'; width?: number; height?: number; preview?: string; date?: string; time?: string; on?: boolean; media_id?: string; edit?: { [K in keyof PhotoEdit]?: PhotoEdit[K] | null }; wm?: PostWm; spec?: PhotoSpec | null; style?: StyleKey; kind?: 'photo' | 'video'; ext?: 'mov' | 'mp4'; op?: 'swap' | 'own' | 'remove_cell' | 'remove_item' | 'wm' | 'text'; cell?: number | null }
 // Стан тексту агента на фото (server/render.ts StoryNote): stale — n8n не відповів, updated — оновлено під правку тексту поста, lint — зауваження перевірки
 // clean — пост без напису за брендбуком (ритм сітки 1 з 3); dropped — номери слайдів (з 0), де напис прибрано, бо не читався (Сет T1)
 export type StoryNote = { stale: boolean; updated: boolean; lint: string[]; can_revert: boolean; reverted: boolean; clean?: boolean; dropped?: number[] }
-type ActionResult = { ok: boolean; story?: StoryNote | null; wait?: boolean; error?: string; videos?: number; removed?: boolean; retried?: boolean; slides?: PreviewSlide[]; added?: number; inquiries?: number; queued?: boolean; remaining?: number; swapped?: boolean; path?: string; signed_url?: string; media_id?: string; photos?: number; photo_text?: string | null; version_no?: number; urls?: (string | null)[]; coll?: CollSlideView[]; done?: 'swapped' | 'added' | 'removed' | 'searching' | 'none' | 'wm'; message?: string; plan?: { scheduled_for?: string | null; slot_time?: string | null } }
+type ActionResult = { ok: boolean; story?: StoryNote | null; wait?: boolean; error?: string; videos?: number; removed?: boolean; retried?: boolean; slides?: PreviewSlide[]; added?: number; inquiries?: number; queued?: boolean; remaining?: number; swapped?: boolean; path?: string; signed_url?: string; media_id?: string; photos?: number; photo_text?: string | null; version_no?: number; urls?: (string | null)[]; coll?: CollSlideView[]; done?: 'swapped' | 'added' | 'removed' | 'searching' | 'none' | 'wm' | 'text'; message?: string; plan?: { scheduled_for?: string | null; slot_time?: string | null } }
 
 // «🎙 Розповісти історію»: посилання в бот, підказка тижня, скільки історій у черзі
 export type StoryInfo = { link: string; hint: string; queued: number }
@@ -612,12 +612,12 @@ const demo = (() => {
     ], 'published'), inquiries: 2 },
   ]
   // демо-сітки підбірки d6: обкладинка + 3 пункти; запасні фото для «Інша фотка»
-  const coll: { name: string; cells: string[] }[] = [
+  const coll: { name: string; cells: string[]; label?: string; sub?: string; font?: string | null; size?: string | null }[] = [
     { name: 'ZANZIBAR EDIT', cells: ['D-1'] }, { name: 'Zuri Zanzibar', cells: ['D-2', 'D-3', 'D-5', 'D-6'] }, { name: 'Meliá Zanzibar', cells: [] }, { name: 'Bawe Island', cells: ['D-4', 'D-3'] },
   ]
   const collSpare = ['D-3', 'D-5', 'D-6', 'D-2']
   const collView = (): CollSlideView[] => coll.map((x, i) => ({
-    key: i ? `coll:${x.name}` : 'coll:cover', kind: i ? 'item' as const : 'cover' as const, name: x.name, wm: i > 0, searching: false, note: null,
+    key: i ? `coll:${x.name}` : 'coll:cover', kind: i ? 'item' as const : 'cover' as const, name: x.name, text: x.label ?? x.name, sub: x.sub ?? '', font: x.font ?? null, size: x.size ?? null, wm: i > 0, searching: false, note: null,
     cells: x.cells.map((m) => ({ media_id: m, url: media[m]?.url ?? null })),
   }))
   const byId = (id: string) => {
@@ -701,6 +701,13 @@ const demo = (() => {
         const bump = () => { const prev = p.versions.at(-1)!; const n = p.versions.length + 1; p.versions.push({ ...prev, id: `${id}-v${n}`, version_no: n, image_v: prev.image_v + 1, trigger: 'photo_edit', comment_id: null }); p.plan.version_no = n; p.plan.current_version_id = `${id}-v${n}` }
         if (extra.op === 'remove_item') { coll.splice(i, 1); bump(); return { ok: true as const, done: 'removed' as const, message: `«${it.name}» прибрала з підбірки` } }
         if (extra.op === 'remove_cell' && c !== null) { it.cells.splice(c, 1); bump(); return { ok: true as const, done: 'removed' as const, message: `Фото ${c + 1} прибрала` } }
+        if (extra.op === 'text') {
+          if (extra.text !== undefined) it.label = extra.text
+          if (extra.sub !== undefined) it.sub = extra.sub
+          if (extra.font !== undefined) it.font = extra.font
+          if (extra.size !== undefined) it.size = extra.size
+          bump(); return { ok: true as const, done: 'text' as const, message: extra.text !== undefined || extra.sub !== undefined ? 'Текст на слайді змінила' : 'Шрифт на слайді змінила' }
+        }
         if (extra.op === 'wm') { bump(); return { ok: true as const, done: 'wm' as const, message: 'Знак змінено' } }
         const fresh = extra.op === 'own' ? (extra.items ?? []).map(() => 'D-6') : collSpare.filter((m) => !it.cells.includes(m)).slice(0, it.cells.length ? 1 : 4)
         if (!fresh.length) return { ok: true as const, done: 'searching' as const, message: `Шукаю нові фото для «${it.name}» — з'являться тут приблизно за хвилину` }

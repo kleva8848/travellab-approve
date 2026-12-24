@@ -68,6 +68,10 @@ export function PostScreen({ id, index, total, doneIds, order, onBack, onNext, o
   const collFileRef = useRef<HTMLInputElement>(null)
   // Підбірка: вибрана клітинка сітки на поточному слайді (тапнула фото → «Інша фотка» / «+ Свої фото» — саме в неї)
   const [cellSel, setCellSel] = useState<number | null>(null)
+  const [tOpen, setTOpen] = useState(false)
+  const [tText, setTText] = useState('')
+  const [tSub, setTSub] = useState('')
+  useEffect(() => setTOpen(false), [slide])
   const [own, setOwn] = useState<PreparedPhoto[]>([])
   const [progress, setProgress] = useState('')
   const [ownMode, setOwnMode] = useState<'replace' | 'add'>('add')
@@ -329,7 +333,7 @@ export function PostScreen({ id, index, total, doneIds, order, onBack, onNext, o
     const p = await reviewAction(post.plan.id, post.plan.version_no, 'preview').catch(() => null)
     if (p) setReady((old) => (old && old.version === cur.id ? { ...old, coll: p.coll ?? old.coll } : old))
   }
-  const collAct = async (op: 'swap' | 'own' | 'remove_cell' | 'remove_item' | 'wm', extra: { cell?: number | null; on?: boolean; items?: { path: string; width: number; height: number }[]; slide_idx?: number } = {}) => {
+  const collAct = async (op: 'swap' | 'own' | 'remove_cell' | 'remove_item' | 'wm' | 'text', extra: { cell?: number | null; on?: boolean; text?: string; sub?: string; font?: string | null; size?: string | null; items?: { path: string; width: number; height: number }[]; slide_idx?: number } = {}) => {
     const r = await act('coll_edit', { op, slide_idx: slide, ...extra })
     if (!r) return null
     haptic('success')
@@ -774,6 +778,36 @@ export function PostScreen({ id, index, total, doneIds, order, onBack, onNext, o
                       </div>
                       {cs.kind === 'item' && sel && (
                         <div className="qchips"><button disabled={busy || !collFresh} onClick={() => void collAct('remove_cell', { cell: cellSel })}>Прибрати фото {(cellSel ?? 0) + 1} з сітки</button></div>
+                      )}
+                      <div className="qchips">
+                        <button className={tOpen ? 'on' : ''} disabled={busy} onClick={() => { haptic('tap'); setTText(cs.text); setTSub(cs.sub); setTOpen((x) => !x) }}>✎ Текст і шрифт</button>
+                      </div>
+                      {tOpen && (
+                        <div className="mt-2">
+                          <div className="text-[13px] font-semibold">{cs.kind === 'cover' ? 'Тема на обкладинці' : 'Підпис на слайді'}</div>
+                          <textarea className="in mt-1" rows={2} maxLength={80} value={tText} onChange={(e) => setTText(e.target.value)} />
+                          {cs.kind === 'cover' && (
+                            <>
+                              <div className="mt-2 text-[13px] font-semibold">Підрядок під темою (можна порожній)</div>
+                              <textarea className="in mt-1" rows={2} maxLength={80} value={tSub} onChange={(e) => setTSub(e.target.value)} />
+                            </>
+                          )}
+                          <button className="btn sec mt-2" style={{ height: 40, fontSize: 14 }} disabled={busy || !tText.trim() || (tText.trim() === cs.text && (cs.kind !== 'cover' || tSub.trim() === cs.sub))}
+                            onClick={() => void collAct('text', { text: tText, ...(cs.kind === 'cover' ? { sub: tSub } : {}) })}>Зберегти текст</button>
+                          <div className="mt-3 text-[13px] font-semibold">Шрифт</div>
+                          <div className="qchips">
+                            {([['playfair', 'Playfair'], ['playfair-bold', 'Playfair жирний'], ['montserrat', 'Montserrat капсом']] as const).map(([f, n]) => (
+                              <button key={f} className={cs.font === f ? 'on' : ''} disabled={busy} onClick={() => void collAct('text', { font: cs.font === f ? null : f })}>{n}</button>
+                            ))}
+                          </div>
+                          <div className="mt-2 text-[13px] font-semibold">Розмір</div>
+                          <div className="qchips">
+                            {([['sm', 'Менший'], [null, 'Звичайний'], ['lg', 'Більший']] as const).map(([z, n]) => (
+                              <button key={n} className={(cs.size ?? null) === z ? 'on' : ''} disabled={busy} onClick={() => void collAct('text', { size: z })}>{n}</button>
+                            ))}
+                          </div>
+                          <div className="mt-1.5 text-[12.5px] leading-snug" style={{ color: 'var(--hint)' }}>Шрифти — лише з гайду: Playfair, Playfair жирний, Montserrat. Білу рамку навколо фото не змінюємо.</div>
+                        </div>
                       )}
                       <div className="qchips">
                         <span className="self-center text-[13px]" style={{ color: 'var(--hint)' }}>Знак:</span>

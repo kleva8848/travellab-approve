@@ -5,8 +5,8 @@ import { notifyN8n } from './review.js'
 import { hashMissing } from './phash.js'
 import { wmDefaultOn } from './render.js'
 import {
-  asCollection, CELLS, collKey, collMediaIds, countryOf, hotelFor, normalize, placeInto, poolFor, siblingsFor, srcUrl, T2, T2_ACTIVE, usedKeys,
-  type CollParams, type HotelRow, type MediaRow, type PlanUse,
+  asCollection, CELLS, COLL_FONTS, COLL_TEXT_MAX, collKey, collMediaIds, countryOf, hotelFor, normalize, placeInto, poolFor, siblingsFor, srcUrl, T2, T2_ACTIVE, usedKeys,
+  type CollFont, type CollParams, type CollSize, type CollStyle, type HotelRow, type MediaRow, type PlanUse,
 } from './coll_model.js'
 
 // Правки Іри 22.12 до підбірки: фото в кожній клітинці сітки 2×2 міняються прямо в апці.
@@ -14,6 +14,7 @@ import {
 //  own         — «+ Свої фото» в клітинку / на порожній слайд
 //  remove_cell — прибрати одне фото з сітки (сітка стає 3 / 2 / 1)
 //  remove_item — прибрати пункт з підбірки (✕ на слайді); цифра на обкладинці — теж, якщо збігалась з кількістю пунктів
+//  text        — (23.12) текст слайда і шрифт/розмір: обкладинка — тема й підрядок, пункт — підпис (label; name лишається ключем)
 //  wm          — знак на цьому слайді є / нема (ключ слайда, а не media_id: фото в сітці міняються)
 // Кожна правка — одна нова версія (той самий текст, статус не змінюється, як add_photo). Пошук агентом — без нової версії,
 // мітка search у пункті; коли WF-072 відповість (coll_found), знайдені фото стають у ту клітинку новою версією.
@@ -24,8 +25,9 @@ export type CollOp =
   | { op: 'remove_cell'; slide: number; cell: number }
   | { op: 'remove_item'; slide: number }
   | { op: 'wm'; slide: number; on: boolean }
+  | { op: 'text'; slide: number; text?: string; sub?: string; font?: CollFont | null; size?: CollSize | null }
 export type CollResult =
-  | { ok: true; done: 'swapped' | 'added' | 'removed' | 'searching' | 'none' | 'wm'; message: string }
+  | { ok: true; done: 'swapped' | 'added' | 'removed' | 'searching' | 'none' | 'wm' | 'text'; message: string }
   | { ok: false; conflict?: true; error?: string }
 
 const BUSY = ['regenerating', 'generating']
@@ -125,6 +127,29 @@ export async function editCollection(planId: string, expected: number, op: CollO
     else wm[key] = op.on
     return (await save(s, s.c, expected, 'photo_edit', { wm_slides: wm }))
       ? { ok: true, done: 'wm', message: op.on ? `Знак на слайді ${op.slide + 1} поставила` : `Знак зі слайда ${op.slide + 1} прибрала` }
+      : { ok: false, conflict: true }
+  }
+
+  if (op.op === 'text') {
+    const clean = (x: string) => x.replace(/\s+/g, ' ').trim().slice(0, COLL_TEXT_MAX)
+    const prev: CollStyle = (item ? item.style : s.c.cover.style) ?? {}
+    const style: CollStyle = { ...prev }
+    if (op.font !== undefined) { if (op.font && COLL_FONTS.includes(op.font)) style.font = op.font; else delete style.font }
+    if (op.size !== undefined) { if (op.size === 'sm' || op.size === 'lg') style.size = op.size; else delete style.size }
+    const st = Object.keys(style).length ? style : null
+    let c: CollParams
+    if (!item) {
+      const title = op.text === undefined ? s.c.cover.title : clean(op.text)
+      if (!title) return { ok: false, error: 'тема на обкладинці не може бути порожньою' }
+      const sub = op.sub === undefined ? s.c.cover.sub : clean(op.sub) || null
+      c = { ...s.c, cover: { ...s.c.cover, title, sub, style: st } }
+    } else {
+      const label = op.text === undefined ? item.label : clean(op.text)
+      if (op.text !== undefined && !label) return { ok: false, error: 'підпис не може бути порожнім' }
+      c = withItem(s.c, k, { label: label && label !== item.name ? label : null, style: st })
+    }
+    return (await save(s, c, expected, 'photo_edit'))
+      ? { ok: true, done: 'text', message: op.text !== undefined || op.sub !== undefined ? 'Текст на слайді змінила' : 'Шрифт на слайді змінила' }
       : { ok: false, conflict: true }
   }
 

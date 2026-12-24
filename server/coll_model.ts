@@ -3,8 +3,14 @@
 // Тут — без БД і без малювання: розкладка (що реально стоїть у кожній клітинці), ключ слайда, пул заміни, «фото вже в іншому пості».
 
 export type CollSearch = { id: string; at: string; cell: number | null; need: number }
-export type CollItem = { name: string; place?: boolean; media_ids: string[]; skip?: string[]; search?: CollSearch | null; note?: string | null }
-export type CollParams = { v: 1; cover: { media_id: string | null; num: number; title: string; sub?: string | null; skip?: string[] }; slides: CollItem[] }
+// Правки Іри 23.12: текст і шрифт на слайдах підбірки. `name` лишається ключем (знак, пошук фото) — те, що Іра переписала, лежить у `label`
+export type CollFont = 'playfair' | 'playfair-bold' | 'montserrat'
+export type CollSize = 'sm' | 'lg'
+export type CollStyle = { font?: CollFont; size?: CollSize }
+export const COLL_FONTS: CollFont[] = ['playfair', 'playfair-bold', 'montserrat']
+export const COLL_TEXT_MAX = 80
+export type CollItem = { name: string; label?: string | null; style?: CollStyle | null; place?: boolean; media_ids: string[]; skip?: string[]; search?: CollSearch | null; note?: string | null }
+export type CollParams = { v: 1; cover: { media_id: string | null; num: number; title: string; sub?: string | null; style?: CollStyle | null; skip?: string[] }; slides: CollItem[] }
 export type MediaRow = {
   media_id: string; storage_path: string | null; dup_of?: string | null; hotel_id?: string | null; destination?: string | null
   usage_count?: number | null; tags?: string[] | null; description?: string | null; type?: string | null
